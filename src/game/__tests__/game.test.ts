@@ -385,7 +385,7 @@ describe('Ricochet Zero Core Systems', () => {
         stateTimer: 10,
       });
 
-      // Tier 0 shot: damage = 2 + 0 * 2 = 2
+      // Tier 0 shot: damage = 3 + 0 * 2 = 3
       const targetTier0 = makeTarget(135, 200);
       engine.enemies = [targetTier0];
       engine.player.x = 135;
@@ -397,9 +397,9 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.armored = true;
       engine.player.chargeTier = 0;
       triggerQuickTap(engine, 135, 350);
-      expect(targetTier0.hp).toBe(18);
+      expect(targetTier0.hp).toBe(17);
 
-      // Tier 3 shot: damage = 2 + 3 * 2 = 8
+      // Tier 3 shot: damage = 3 + 3 * 2 = 9
       const targetTier3 = makeTarget(135, 200);
       engine.enemies = [targetTier3];
       engine.player.x = 135;
@@ -411,7 +411,7 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.armored = true;
       engine.player.chargeTier = 3;
       triggerQuickTap(engine, 135, 350, 2, 2000, 50);
-      expect(targetTier3.hp).toBe(12);
+      expect(targetTier3.hp).toBe(11);
     });
 
     it('shotgun spawns pellets forward and applies backward recoil velocity to player', () => {
@@ -580,9 +580,9 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.chargeTier = 0;
 
       triggerQuickTap(engine, engine.player.x, engine.player.y, 2, 1200, 50);
-      // Railgun tier 0 deals 2 base + 1 rear weakspot crit = 3 damage
-      expect(boss.hp).toBe(initialHp - 3);
-      expect(engine.floatingTexts.some((ft) => ft.text === 'CRIT -3!')).toBe(true);
+      // Railgun tier 0 deals 3 base + 1 rear weakspot crit = 4 damage
+      expect(boss.hp).toBe(initialHp - 4);
+      expect(engine.floatingTexts.some((ft) => ft.text === 'CRIT -4!')).toBe(true);
     });
   });
 
@@ -732,8 +732,8 @@ describe('Ricochet Zero Core Systems', () => {
 
       triggerQuickTap(engine, 135, 320);
 
-      // PrimaryArc damage = 2 at tier 0 (not downgraded to 1 by bumper)
-      expect(slime.hp).toBe(8);
+      // PrimaryArc damage = 3 at tier 0 (not downgraded to 1 by bumper)
+      expect(slime.hp).toBe(7);
     });
 
     it('Charged Shotgun kills increment flowMultiplier and cancelActiveInput clears stuck slow-mo', () => {
@@ -844,7 +844,7 @@ describe('Ricochet Zero Core Systems', () => {
       expect(boss.hp).toBe(20);
       expect(engine.floatingTexts.some((ft) => ft.text === 'DEFLECT!')).toBe(true);
 
-      // 60 deg from boss.angle (previously deflected at 75 deg, now passes!): deals 2 + 1 crit = 3 damage
+      // 60 deg from boss.angle (previously deflected at 75 deg, now passes!): deals 3 + 1 crit = 4 damage
       engine.floatingTexts = [];
       const angle60 = boss.angle + (60 * Math.PI) / 180;
       const pos60X = boss.x + Math.cos(angle60) * 80;
@@ -862,8 +862,8 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.chargeTier = 0;
 
       triggerQuickTap(engine, pos60X, pos60Y, 2, 1200, 50);
-      expect(boss.hp).toBe(17);
-      expect(engine.floatingTexts.some((ft) => ft.text === 'CRIT -3!')).toBe(true);
+      expect(boss.hp).toBe(16);
+      expect(engine.floatingTexts.some((ft) => ft.text === 'CRIT -4!')).toBe(true);
     });
 
     it('selects distinct room tracks 0..3 for rooms 1..4 and boss track 4 for boss rooms safely in headless mode', () => {
@@ -929,7 +929,7 @@ describe('Ricochet Zero Core Systems', () => {
       const baseWidth = engine.beams[0].width;
       const baseDamage = 20 - baseTarget.hp;
       expect(engine.beams[0].color).toBe(COLORS.playerBullet);
-      expect(baseDamage).toBe(2);
+      expect(baseDamage).toBe(3);
 
       // Now upgrade rail_beams: 1 and rail_width: 1 (MAX_WEAPON_MOD_RANK = 1)
       engine.beams = [];
@@ -991,8 +991,8 @@ describe('Ricochet Zero Core Systems', () => {
       expect(bounceEngine.beams).toHaveLength(2);
       expect(bounceEngine.beams[0].color).toBe(COLORS.playerBullet);
       expect(bounceEngine.beams[1].color).toBe(COLORS.playerBullet);
-      expect(boss.hp).toBe(17); // 2 base + 1 rear weakspot crit
-      expect(bounceEngine.floatingTexts.some((ft) => ft.text === 'CRIT -3!')).toBe(true);
+      expect(boss.hp).toBe(16); // 3 base + 1 rear weakspot crit
+      expect(bounceEngine.floatingTexts.some((ft) => ft.text === 'CRIT -4!')).toBe(true);
     });
 
     it('applies Shotgun upgrades (shot_pellets, shot_bounce, shot_caliber) with COLORS.playerBullet', () => {
@@ -1185,15 +1185,15 @@ describe('Ricochet Zero Core Systems', () => {
       };
 
       const baseTargets = makeChainLine(0, 0);
-      // Base maxJumps = 2 at tier 0: hits first 2 enemies (primary=2, chain=1), skips 3rd & 4th
-      expect(20 - baseTargets[0].hp).toBe(2);
+      // Base maxJumps = 2 at tier 0: hits first 2 enemies (primary=3, chain=1), skips 3rd & 4th
+      expect(20 - baseTargets[0].hp).toBe(3);
       expect(20 - baseTargets[1].hp).toBe(1);
       expect(20 - baseTargets[2].hp).toBe(0);
       expect(20 - baseTargets[3].hp).toBe(0);
 
       const upgradedTargets = makeChainLine(1, 1);
-      // arc_jumps rank 1 -> maxJumps = 3; arc_overload rank 1 -> primary=3, chain=2
-      expect(20 - upgradedTargets[0].hp).toBe(3);
+      // arc_jumps rank 1 -> maxJumps = 3; arc_overload rank 1 -> primary=4, chain=2
+      expect(20 - upgradedTargets[0].hp).toBe(4);
       expect(20 - upgradedTargets[1].hp).toBe(2);
       expect(20 - upgradedTargets[2].hp).toBe(2);
       expect(20 - upgradedTargets[3].hp).toBe(0);
@@ -1970,7 +1970,7 @@ describe('Ricochet Zero Core Systems', () => {
       engine.enemies = [target];
       engine.player.perks.momentum_edge = 1;
 
-      // Speed 320 (>= 290): Railgun Tier 0 deals 2 + 1 = 3 damage and shows 'FAST SHOT!'
+      // Speed 320 (>= 290): Railgun Tier 0 deals 3 + 1 = 4 damage and shows 'FAST SHOT!'
       engine.player.x = 135;
       engine.player.y = 300;
       engine.player.vx = 0;
@@ -1981,10 +1981,10 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.chargeTier = 0;
 
       triggerQuickTap(engine, 135, 300, 1, 1000, 50);
-      expect(target.hp).toBe(7);
+      expect(target.hp).toBe(6);
       expect(engine.floatingTexts.some((ft) => ft.text === 'FAST SHOT!')).toBe(true);
 
-      // Speed 200 (< 290): Railgun Tier 0 deals base damage 2 and no 'FAST SHOT!'
+      // Speed 200 (< 290): Railgun Tier 0 deals base damage 3 and no 'FAST SHOT!'
       engine.floatingTexts = [];
       engine.player.x = 135;
       engine.player.y = 300;
@@ -1996,7 +1996,7 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.chargeTier = 0;
 
       triggerQuickTap(engine, 135, 300, 2, 1200, 50);
-      expect(target.hp).toBe(5);
+      expect(target.hp).toBe(3);
       expect(engine.floatingTexts.some((ft) => ft.text === 'FAST SHOT!')).toBe(false);
     });
 
@@ -2585,7 +2585,7 @@ describe('Ricochet Zero Core Systems', () => {
     it('smooths Room 5 -> 10 -> 15 -> 20 Boss curve and removes Sniper from Room 15 escorts', () => {
       const rm5 = generateRoom(5, 'standard');
       const boss5 = rm5.enemies.find((e) => e.kind === 'boss')!;
-      expect(boss5.hp).toBe(Math.round(16 * 0.88));
+      expect(boss5.hp).toBe(Math.round(18 * 0.88));
       expect(rm5.enemies).toHaveLength(1);
 
       const rm10 = generateRoom(10, 'standard');
@@ -2596,13 +2596,14 @@ describe('Ricochet Zero Core Systems', () => {
 
       const rm15 = generateRoom(15, 'standard');
       const boss15 = rm15.enemies.find((e) => e.kind === 'boss')!;
-      expect(boss15.hp).toBe(Math.round(44 * 0.88));
+      expect(boss15.hp).toBe(Math.round(48 * 0.88));
       expect(rm15.enemies).toHaveLength(3);
       expect(rm15.enemies.some((e) => e.kind === 'sniper')).toBe(false);
 
       const rm20 = generateRoom(20, 'standard');
       const boss20 = rm20.enemies.find((e) => e.kind === 'boss')!;
-      expect(boss20.hp).toBeGreaterThan(boss15.hp * 1.5);
+      expect(boss20.hp).toBe(Math.round(68 * 0.88));
+      expect(boss20.hp).toBeGreaterThan(boss15.hp * 1.35);
       expect(rm20.enemies.some((e) => e.kind === 'sniper')).toBe(true);
     });
 

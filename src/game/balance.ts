@@ -19,7 +19,7 @@ export const PHYSICS = {
   MAX_LAUNCH_SPEED: 470,
   MIN_PULL_RATIO: 0.22,
   WALL_RESTITUTION: 0.94,
-  MAX_WALL_RESTITUTION: 1.04,
+  MAX_WALL_RESTITUTION: 0.99,
   ARMORED_SPEED_THRESHOLD: 145,
   STOP_SPEED_THRESHOLD: 14,
   ENEMY_KNOCKBACK_DRAG: 4.5,
@@ -131,6 +131,26 @@ export const OVERHEAT = {
   WALL_DAMAGE: 1,
 } as const;
 
+export function calcOverheatTimings(
+  enemyCount: number,
+  isBossRoom: boolean,
+): { warningStartSec: number; overheatStartSec: number; disabled: boolean } {
+  const baseWarn = Number((18 + enemyCount * 1.2).toFixed(2));
+  const baseOverheat = Number((baseWarn + OVERHEAT.WARNING_DURATION_SEC).toFixed(2));
+  if (isBossRoom) {
+    return {
+      warningStartSec: Number((baseWarn * 2).toFixed(2)),
+      overheatStartSec: Number((baseOverheat * 2).toFixed(2)),
+      disabled: true,
+    };
+  }
+  return {
+    warningStartSec: baseWarn,
+    overheatStartSec: baseOverheat,
+    disabled: false,
+  };
+}
+
 // ---- 6. Rarity & Difficulty Modes ----
 
 export const RARITY_ORDER = ['common', 'rare', 'epic', 'heroic', 'mythic'] as const;
@@ -138,10 +158,10 @@ export type BalanceRarityId = (typeof RARITY_ORDER)[number];
 
 export const RARITY_META = {
   common: { label: 'COMMON', color: '#9aa8cc', multiplier: 1.0 },
-  rare: { label: 'RARE', color: '#2cf5ff', multiplier: 1.35 },
-  epic: { label: 'EPIC', color: '#b967ff', multiplier: 1.75 },
-  heroic: { label: 'HEROIC', color: '#ffd447', multiplier: 2.2 },
-  mythic: { label: 'MYTHIC', color: '#ff2e88', multiplier: 2.75 },
+  rare: { label: 'RARE', color: '#2cf5ff', multiplier: 1.25 },
+  epic: { label: 'EPIC', color: '#b967ff', multiplier: 1.5 },
+  heroic: { label: 'HEROIC', color: '#ffd447', multiplier: 1.8 },
+  mythic: { label: 'MYTHIC', color: '#ff2e88', multiplier: 2.1 },
 } as const;
 
 export const MASTERY_RANKS_BY_RARITY: Record<BalanceRarityId, number> = {
@@ -178,8 +198,8 @@ export function rollDraftRarity(
     common: Math.max(8, 66 - roomFactor * 1.9 - flowFactor * 5),
     rare: 24 + Math.min(20, roomFactor * 0.7),
     epic: Math.max(0, 6 + roomFactor * 0.95 + flowFactor * 3),
-    heroic: roomNumber >= 4 ? Math.max(0, 1 + (roomFactor - 3) * 0.65 + flowFactor * 2.5) : 0,
-    mythic: roomNumber >= 8 ? Math.max(0, (roomFactor - 7) * 0.45 + flowFactor * 1.8) : 0,
+    heroic: roomNumber >= 6 ? Math.max(0, 1 + (roomFactor - 5) * 0.65 + flowFactor * 2.5) : 0,
+    mythic: roomNumber >= 12 ? Math.max(0, (roomFactor - 10) * 0.45 + flowFactor * 1.8) : 0,
   };
 
   const minIdx = RARITY_ORDER.indexOf(minRarity);
@@ -331,16 +351,17 @@ export const MASTERY_PERKS: readonly PerkId[] = [
 ];
 
 export function calcEffectiveDrag(airDragPower: number): number {
-  return PHYSICS.PLAYER_DRAG * Math.pow(PERK_TUNING.airDragDecayPerPower, airDragPower);
+  return Math.max(
+    0.45,
+    PHYSICS.PLAYER_DRAG * Math.pow(PERK_TUNING.airDragDecayPerPower, airDragPower),
+  );
 }
 
 export function calcMaxLaunchSpeed(bounceSpeedPower: number, velocityTuningRanks: number): number {
-  return (
-    PHYSICS.MAX_LAUNCH_SPEED *
-    (1 +
-      bounceSpeedPower * PERK_TUNING.bounceSpeedLaunchPerPower +
-      velocityTuningRanks * PERK_TUNING.velocityTuningLaunchSpeedPerRank)
-  );
+  const rawBonus =
+    bounceSpeedPower * PERK_TUNING.bounceSpeedLaunchPerPower +
+    velocityTuningRanks * PERK_TUNING.velocityTuningLaunchSpeedPerRank;
+  return PHYSICS.MAX_LAUNCH_SPEED * (1 + (0.45 * rawBonus) / (rawBonus + 0.45));
 }
 
 export function calcWallRestitution(bounceSpeedPower: number): number {
@@ -391,25 +412,26 @@ export function calcScoreMultiplier(
 }
 
 export function calcKineticBonus(kineticMasteryRanks: number): number {
-  return Math.floor(kineticMasteryRanks * PERK_TUNING.kineticMasteryDamagePerRank);
+  return kineticMasteryRanks * PERK_TUNING.kineticMasteryDamagePerRank;
 }
 
 export function calcOrdnanceBonus(ordnanceCaliberRanks: number): number {
-  return Math.floor(ordnanceCaliberRanks * PERK_TUNING.ordnanceCaliberDamagePerRank);
+  return ordnanceCaliberRanks * PERK_TUNING.ordnanceCaliberDamagePerRank;
 }
 
 // ---- 8. Weapons & Weapon Mods ----
 
 export const WEAPON_BALANCE = {
   railgun: {
+    procCoeff: 1.0,
     spreadDegPerRank: 3.5,
     baseWidth: 2,
     widthPerTier: 1.5,
     widthPerPotency: 1.8,
     hitHalfWidthPad: 1.5,
-    baseDamage: 2,
+    baseDamage: 3,
     damagePerTier: 2,
-    repeatHitDamageRatio: 0.4,
+    repeatHitDamageRatio: 0.55,
     baseKnockback: 110,
     knockbackPerTier: 25,
     beamLifeBaseSec: 0.18,
@@ -417,6 +439,7 @@ export const WEAPON_BALANCE = {
     fallbackRayLength: 480,
   },
   shotgun: {
+    procCoeff: 0.25,
     basePellets: 5,
     pelletsPerTier: 1,
     pelletsPerRank: 2,
@@ -424,7 +447,7 @@ export const WEAPON_BALANCE = {
     spreadTightenDegPerRank: 4,
     spreadJitterRad: 0.04,
     baseDamage: 1,
-    tier2BonusDamage: 1,
+    tier2BonusDamage: 0,
     tier2MinTier: 2,
     baseKnockback: 250,
     knockbackPerTier: 35,
@@ -439,38 +462,40 @@ export const WEAPON_BALANCE = {
     spawnOffsetPad: 3,
     slamTimerSec: 0.65,
     pointBlankBonus: 1,
-    pointBlankWindowSec: 0.13,
+    pointBlankWindowSec: 0.08,
     recoilSpeedBase: 245,
     recoilSpeedPerTier: 42,
   },
   sawblade: {
+    procCoeff: 0.4,
     spreadDegPerRank: 8,
     baseSpeed: 340,
     speedPerTier: 30,
     speedBonusPerBounceRank: 0.12,
     baseBounces: 2,
     baseDamage: 2,
-    damagePerTier: 1,
+    damagePerTier: 0.5,
     baseRadius: 7,
     tier2BonusRadius: 1,
     tier2MinTier: 2,
     radiusPerPotency: 1.6,
     maxBonusRadius: 5,
-    hitCooldownSec: 0.16,
+    hitCooldownSec: 0.28,
     knockback: 130,
     spawnOffsetPad: 2,
   },
   arccoil: {
+    procCoeff: 0.6,
     baseRange: 104,
     rangePerTier: 18,
     rangePerPotency: 16,
     baseChainRange: 105,
     chainRangePerRank: 18,
     baseMaxJumps: 2,
-    basePrimaryDamage: 2,
+    basePrimaryDamage: 3,
     baseChainDamage: 1,
     damagePerTier: 1,
-    multiForkHitDamageRatio: 0.5,
+    multiForkHitDamageRatio: 0.7,
     primaryKnockbackBase: 105,
     primaryKnockbackPerTier: 20,
     chainKnockbackBase: 70,
@@ -495,10 +520,10 @@ export const SCALABLE_WEAPON_MODS: ReadonlySet<WeaponModId> = new Set([
 export const ENEMY_BALANCE = {
   bulletDefaultRadius: 3.5,
   bulletLifeSec: 3.6,
-  roomScaleStartRoom: 12,
-  bulletSpeedRoomScalePerRoom: 0.015,
+  roomScaleStartRoom: 6,
+  bulletSpeedRoomScalePerRoom: 0.012,
   bulletSpeedRoomScaleMaxBonus: 0.45,
-  cooldownRoomCompressPerRoom: 0.012,
+  cooldownRoomCompressPerRoom: 0.010,
   cooldownRoomCompressMaxBonus: 0.4,
   slime: {
     radius: 10,
@@ -640,55 +665,41 @@ export function calcEnemyCooldownMul(
   return DIFFICULTY_CONFIG[difficulty].enemyCooldownMul / roomCompress;
 }
 
+const ENEMY_HP_ROLE_WEIGHTS: Record<Exclude<EnemyKind, 'boss'>, number> = {
+  slime: 1.0,
+  spike_slime: 1.0,
+  sniper: 0.88,
+  bomb_bot: 0.88,
+  drone: 0.88,
+};
+
 export function calcEnemyScaledHp(
   kind: Exclude<EnemyKind, 'boss'>,
   roomNumber: number,
   difficulty: BalanceDifficultyId,
 ): number {
   const diff = DIFFICULTY_CONFIG[difficulty];
-  const lateBonus = Math.max(0, Math.floor((roomNumber - 15) / 4));
-  const tierScale = Math.floor((roomNumber - 1) / 5) + lateBonus;
-
-  let baseHp: number;
-  switch (kind) {
-    case 'slime':
-      baseHp = ENEMY_BALANCE.slime.baseHp + tierScale;
-      break;
-    case 'spike_slime':
-      baseHp = ENEMY_BALANCE.spike_slime.baseHp + tierScale;
-      break;
-    case 'sniper':
-      baseHp =
-        ENEMY_BALANCE.sniper.baseHp +
-        Math.floor((roomNumber - 1) / 6) +
-        Math.floor(lateBonus * 0.7);
-      break;
-    case 'bomb_bot':
-      baseHp =
-        ENEMY_BALANCE.bomb_bot.baseHp +
-        Math.floor((roomNumber - 1) / 7) +
-        Math.floor(lateBonus * 0.6);
-      break;
-    case 'drone':
-      baseHp =
-        ENEMY_BALANCE.drone.baseHp +
-        Math.floor((roomNumber - 1) / 6) +
-        Math.floor(lateBonus * 0.7);
-      break;
-  }
-  return Math.max(1, Math.round(baseHp * diff.enemyHpMul));
+  const baseKindHp = ENEMY_BALANCE[kind].baseHp;
+  const loopScale =
+    roomNumber <= 20
+      ? 1 + 0.1 * (roomNumber - 1)
+      : (1 + 0.1 * 19) * Math.pow(1.06, roomNumber - 20);
+  const scaled = baseKindHp * loopScale * ENEMY_HP_ROLE_WEIGHTS[kind];
+  return Math.max(1, Math.round(scaled * diff.enemyHpMul));
 }
 
 export function calcBossScaledHp(bossTier: number, difficulty: BalanceDifficultyId): number {
   const diff = DIFFICULTY_CONFIG[difficulty];
   const baseHp =
     bossTier === 1
-      ? 16
+      ? 18
       : bossTier === 2
         ? 32
         : bossTier === 3
-          ? 44
-          : Math.round(16 + bossTier * 9 + Math.pow(bossTier, 1.5) * 3);
+          ? 48
+          : bossTier === 4
+            ? 68
+            : Math.round(68 * Math.pow(1.32, bossTier - 4));
   return Math.max(10, Math.round(baseHp * diff.bossHpMul));
 }
 
@@ -759,13 +770,21 @@ export const DRAFT_BALANCE = {
 } as const;
 
 export function calcRoomEnemyCount(roomNumber: number): number {
-  return roomNumber < 15
-    ? Math.min(8, 3 + Math.floor(roomNumber * 0.6))
-    : Math.min(11, 8 + Math.floor((roomNumber - 14) / 5));
+  const baseCount =
+    roomNumber < 15
+      ? Math.min(8, 3 + Math.floor(roomNumber * 0.6))
+      : Math.min(11, 8 + Math.floor((roomNumber - 14) / 5));
+  if (roomNumber > 1 && roomNumber % BOSS_BALANCE.roomInterval === 1) {
+    return Math.max(3, baseCount - 2);
+  }
+  return baseCount;
 }
 
 export function getMaxSpecialEnemies(roomNumber: number): number {
-  return roomNumber >= 15 ? 3 : 2;
+  if (roomNumber >= 35) return 5;
+  if (roomNumber >= 25) return 4;
+  if (roomNumber >= 15) return 3;
+  return 2;
 }
 
 export function getBossEscortKinds(bossTier: number): EnemyKind[] {
@@ -784,7 +803,8 @@ export function getEnemyKindPool(
   droneCount: number,
 ): EnemyKind[] {
   const maxSpecial = getMaxSpecialEnemies(roomNumber);
-  const pool: EnemyKind[] = roomNumber >= 16 ? ['slime'] : ['slime', 'slime'];
+  const pool: EnemyKind[] =
+    roomNumber >= 30 ? [] : roomNumber >= 16 ? ['slime'] : ['slime', 'slime'];
   if (roomNumber >= 2) {
     pool.push('spike_slime', 'spike_slime');
   }
