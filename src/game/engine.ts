@@ -1,15 +1,40 @@
 import { AudioEngine } from './audio.ts';
 import {
+  BOSS_BALANCE,
+  calcBossIdleDuration,
+  calcBossRadialCount,
+  calcBossRadialSpeed,
+  calcBossTelegraphDuration,
+  calcBumperBounceSpeed,
+  calcEffectiveDrag,
+  calcEnemyBulletSpeedMul,
+  calcEnemyCooldownMul,
+  calcKineticBonus,
+  calcMaxFlowMultiplier,
+  calcMaxFocusDuration,
+  calcMaxLaunchSpeed,
+  calcOverheatDelaySec,
+  calcScoreMultiplier,
+  calcWallRestitution,
+  COMBAT,
+  CONTROLS,
+  ENEMY_BALANCE,
+  FLOW,
+  getMasteryRankGain,
+  getRarityMultiplier,
+  MASTERY_PERKS,
+  OVERHEAT,
+  PERK_MAX_RANKS,
+  PERK_TUNING,
+  PHYSICS,
+  ROOM_BALANCE,
+  WEAPON_BALANCE,
+} from './balance.ts';
+import {
   ARENA,
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
   COLORS,
-  COMBAT,
-  CONTROLS,
-  DIFFICULTY_CONFIG,
-  OVERHEAT,
-  PERK_MAX_RANKS,
-  PHYSICS,
   STORAGE_KEYS,
   TRANSITION,
 } from './constants.ts';
@@ -53,9 +78,6 @@ import {
   generateDraftOptions,
   generateRoom,
   generateWeaponTransferOptions,
-  getMasteryRankGain,
-  getRarityMultiplier,
-  MASTERY_PERKS,
 } from './rooms.ts';
 import {
   buildTutorialRenderState,
@@ -360,7 +382,7 @@ export class GameEngine {
   private createFreshPlayer(weapon: WeaponId): PlayerState {
     return {
       x: CANVAS_WIDTH / 2,
-      y: 395,
+      y: ROOM_BALANCE.playerSpawnY,
       vx: 0,
       vy: 0,
       radius: PHYSICS.PLAYER_RADIUS,
@@ -662,7 +684,7 @@ export class GameEngine {
     this.tookDamageThisRoom = false;
 
     this.player.x = CANVAS_WIDTH / 2;
-    this.player.y = 395;
+    this.player.y = ROOM_BALANCE.playerSpawnY;
     this.player.vx = 0;
     this.player.vy = 0;
     this.player.aimDirX = 0;
@@ -805,51 +827,51 @@ export class GameEngine {
   }
 
   private getScoreMultiplier(): number {
-    return (
-      DIFFICULTY_CONFIG[this.settings.difficulty].scoreMul *
-      (1 + (this.player.perks?.overclock_score ?? 0) * 0.08)
+    return calcScoreMultiplier(
+      this.settings.difficulty,
+      this.player.perks?.overclock_score ?? 0,
     );
   }
 
   private getEnemyBulletSpeedMul(): number {
     if (this.tutorialActive) return 1.0;
-    const roomScale = 1 + Math.min(0.45, Math.max(0, this.roomNumber - 12) * 0.015);
-    return DIFFICULTY_CONFIG[this.settings.difficulty].enemyBulletSpeedMul * roomScale;
+    return calcEnemyBulletSpeedMul(this.roomNumber, this.settings.difficulty);
   }
 
   private getEnemyCooldownMul(): number {
     if (this.tutorialActive) return 1.0;
-    const roomCompress = 1 + Math.min(0.4, Math.max(0, this.roomNumber - 12) * 0.012);
-    return DIFFICULTY_CONFIG[this.settings.difficulty].enemyCooldownMul / roomCompress;
+    return calcEnemyCooldownMul(this.roomNumber, this.settings.difficulty);
   }
 
   private getOverheatDelaySec(): number {
-    return this.getPerkPower('overheat_vent') * 4;
+    return calcOverheatDelaySec(this.getPerkPower('overheat_vent'));
   }
 
   private getMaxFlowMultiplier(): number {
-    return 5.0 + this.player.perks.flow_surge * 2.0 + (this.player.perks.velocity_tuning ?? 0) * 0.15;
+    return calcMaxFlowMultiplier(
+      this.player.perks.flow_surge,
+      this.player.perks.velocity_tuning ?? 0,
+    );
   }
 
   // ---- Input State Machine ----
 
   private getMaxFocusDuration(): number {
-    return (
-      CONTROLS.AIM_MAX_DURATION_SEC +
-      this.getPerkPower('longer_focus') * 0.4 +
-      DIFFICULTY_CONFIG[this.settings.difficulty].focusBonusSec
+    return calcMaxFocusDuration(
+      this.getPerkPower('longer_focus'),
+      this.settings.difficulty,
     );
   }
 
   private getMaxLaunchSpeed(): number {
-    return (
-      PHYSICS.MAX_LAUNCH_SPEED *
-      (1 + this.getPerkPower('bounce_speed') * 0.12 + (this.player.perks.velocity_tuning ?? 0) * 0.03)
+    return calcMaxLaunchSpeed(
+      this.getPerkPower('bounce_speed'),
+      this.player.perks.velocity_tuning ?? 0,
     );
   }
 
   private getWallRestitution(): number {
-    return Math.min(1.04, PHYSICS.WALL_RESTITUTION * (1 + this.getPerkPower('bounce_speed') * 0.05));
+    return calcWallRestitution(this.getPerkPower('bounce_speed'));
   }
 
   handlePointerDown(canvasX: number, canvasY: number, pointerId: number, nowMs: number): void {
@@ -914,7 +936,7 @@ export class GameEngine {
             CONTROLS.MIN_PULL_SENSITIVITY_PX,
             this.settings.pullSensitivityPx,
           );
-          const ratio = clamp(pullDist / maxPull, 0.22, 1.0);
+          const ratio = clamp(pullDist / maxPull, PHYSICS.MIN_PULL_RATIO, 1.0);
           const speed =
             PHYSICS.MIN_LAUNCH_SPEED +
             (this.getMaxLaunchSpeed() - PHYSICS.MIN_LAUNCH_SPEED) * ratio;
@@ -925,7 +947,7 @@ export class GameEngine {
           this.player.aimDirY = dir.y;
           this.player.armored = speed >= PHYSICS.ARMORED_SPEED_THRESHOLD;
           if (this.slowMoActive) {
-            this.postSlowMoLaunchTimer = 1.8;
+            this.postSlowMoLaunchTimer = CONTROLS.POST_SLOWMO_LAUNCH_WINDOW_SEC;
           }
           if (
             this.tutorialActive &&
@@ -1012,11 +1034,13 @@ export class GameEngine {
         ? Math.max(1, Math.round(this.getPerkPower('momentum_edge')))
         : 0;
     const bankBonus =
-      this.player.perks.ricochet_crit > 0 && this.player.chargeTier >= 2
+      this.player.perks.ricochet_crit > 0 &&
+      this.player.chargeTier >= PERK_TUNING.ricochetCritMinChargeTier
         ? Math.max(1, Math.round(this.getPerkPower('ricochet_crit')))
         : 0;
     const snapBonus =
-      this.player.perks.perfect_brake > 0 && this.timeSinceWallBounce <= 0.22
+      this.player.perks.perfect_brake > 0 &&
+      this.timeSinceWallBounce <= COMBAT.PERFECT_BRAKE_WINDOW_SEC
         ? Math.max(1, Math.round(this.getPerkPower('perfect_brake')))
         : 0;
     const bonusDamage = momentumBonus + bankBonus + snapBonus;
@@ -1042,7 +1066,9 @@ export class GameEngine {
     // Optional perk: Bullet-Clear Shockwave on Charged Brake Tap
     if (this.player.perks.brake_shockwave > 0 && this.player.chargeTier >= 1) {
       const shockPower = this.getPerkPower('brake_shockwave');
-      const shockRadius = COMBAT.BRAKE_SHOCKWAVE_RADIUS * (1 + (shockPower - 1) * 0.4);
+      const shockRadius =
+        COMBAT.BRAKE_SHOCKWAVE_RADIUS *
+        (1 + (shockPower - 1) * PERK_TUNING.brakeShockwaveRadiusGrowthPerPower);
       this.rings.push({
         x: this.player.x,
         y: this.player.y,
@@ -1072,8 +1098,8 @@ export class GameEngine {
         const d = len(dx, dy);
         if (d > 0 && d <= shockRadius + e.radius) {
           const n = normalize(dx, dy);
-          e.vx += n.x * 160;
-          e.vy += n.y * 160;
+          e.vx += n.x * COMBAT.BRAKE_SHOCKWAVE_PUSH_SPEED;
+          e.vy += n.y * COMBAT.BRAKE_SHOCKWAVE_PUSH_SPEED;
         }
       }
     }
@@ -1340,7 +1366,7 @@ export class GameEngine {
     if (p.iframes > 0) p.iframes = Math.max(0, p.iframes - dt);
     if (p.flashTimer > 0) p.flashTimer = Math.max(0, p.flashTimer - dt);
 
-    const effectiveDrag = PHYSICS.PLAYER_DRAG * Math.pow(0.88, this.getPerkPower('air_drag_tune'));
+    const effectiveDrag = calcEffectiveDrag(this.getPerkPower('air_drag_tune'));
     const drag = Math.exp(-effectiveDrag * dt);
     p.vx *= drag;
     p.vy *= drag;
@@ -1396,10 +1422,13 @@ export class GameEngine {
       if (overheated) {
         this.audio.playBounce(p.chargeTier, true);
         this.spawnSparks(p.x, p.y, wallRes.normalX, wallRes.normalY, COLORS.wallOverheat, 8, 60, 140);
-        this.damagePlayer(1, wallRes.normalX, wallRes.normalY);
+        this.damagePlayer(OVERHEAT.WALL_DAMAGE, wallRes.normalX, wallRes.normalY);
       } else if (p.armored) {
         const prevTier = p.chargeTier;
-        const chargeStep = p.perks.quick_charge > 0 && p.chargeTier === 1 ? 2 : 1;
+        const chargeStep =
+          p.perks.quick_charge > 0 && p.chargeTier === PERK_TUNING.quickChargeWallJumpFromTier
+            ? PERK_TUNING.quickChargeWallStep
+            : 1;
         p.chargeTier = Math.min(COMBAT.MAX_CHARGE_TIER, p.chargeTier + chargeStep);
         this.audio.playBounce(p.chargeTier, false);
         const tierColors = [COLORS.charge0, COLORS.charge1, COLORS.charge2, COLORS.charge3];
@@ -1443,7 +1472,7 @@ export class GameEngine {
       for (const e of this.enemies) {
         if (e.hp <= 0 || s.hitCooldowns.has(e.id)) continue;
         if (len(e.x - s.x, e.y - s.y) <= e.radius + s.radius) {
-          s.hitCooldowns.set(e.id, 0.16);
+          s.hitCooldowns.set(e.id, WEAPON_BALANCE.sawblade.hitCooldownSec);
           if (e.kind === 'boss' && isBossFrontShieldHit(e, s.x - s.vx * 0.03, s.y - s.vy * 0.03)) {
             this.deflectOffBossShield(s.x, s.y);
             const n = normalizeOr(s.x - e.x, s.y - e.y, -s.vx, -s.vy);
@@ -1457,7 +1486,8 @@ export class GameEngine {
           } else {
             const dir = normalize(s.vx, s.vy);
             const isBankOrCharged = (s.bouncesDone ?? 0) > 0 || Boolean(s.fromCharge);
-            this.damageEnemy(e, s.damage, dir.x * 130, dir.y * 130, s.x, s.y, isBankOrCharged);
+            const kb = WEAPON_BALANCE.sawblade.knockback;
+            this.damageEnemy(e, s.damage, dir.x * kb, dir.y * kb, s.x, s.y, isBankOrCharged);
           }
         }
       }
@@ -1591,16 +1621,17 @@ export class GameEngine {
 
       switch (e.kind) {
         case 'slime': {
+          const cfg = ENEMY_BALANCE.slime;
           e.stateTimer += dt;
-          let moveSpeed = 34;
+          let moveSpeed: number = cfg.moveSpeed;
           if (e.canShoot) {
             e.fireTimer = (e.fireTimer ?? 2.0) - dt;
-            if (e.fireTimer <= 0.45) {
-              moveSpeed = 12;
+            if (e.fireTimer <= cfg.preFireWindupSec) {
+              moveSpeed = cfg.preFireMoveSpeed;
             }
             if (e.fireTimer <= 0) {
               const aimAngle = Math.atan2(p.y - e.y, p.x - e.x);
-              this.spawnEnemyBullet(e.x, e.y, aimAngle, 115, e.radius + 2, 3.2);
+              this.spawnEnemyBullet(e.x, e.y, aimAngle, cfg.bulletSpeed, e.radius + 2, cfg.bulletRadius);
               this.spawnSparks(
                 e.x + Math.cos(aimAngle) * e.radius,
                 e.y + Math.sin(aimAngle) * e.radius,
@@ -1611,7 +1642,7 @@ export class GameEngine {
                 30,
                 75,
               );
-              e.fireTimer = (2.4 + Math.random() * 0.8) * cdMul;
+              e.fireTimer = (cfg.cooldownBaseSec + Math.random() * cfg.cooldownJitterSec) * cdMul;
             }
           }
           const desiredVx = e.stationary ? 0 : toPlayer.x * moveSpeed;
@@ -1621,29 +1652,38 @@ export class GameEngine {
           break;
         }
         case 'spike_slime': {
+          const cfg = ENEMY_BALANCE.spike_slime;
           e.stateTimer -= dt;
           if (e.spikeState === 'calm' && e.stateTimer <= 0) {
             e.spikeState = 'telegraph';
-            e.stateTimer = 0.75 * Math.max(0.75, cdMul);
+            e.stateTimer = cfg.telegraphDurationSec * Math.max(cfg.telegraphMinCooldownMul, cdMul);
           } else if (e.spikeState === 'telegraph' && e.stateTimer <= 0) {
             e.spikeState = 'spiked';
-            e.stateTimer = 1.25;
+            e.stateTimer = cfg.spikedDurationSec;
             const parity = (e.spikePhaseParity ?? 0) % 2;
             const baseOffset = parity === 0 ? 0 : Math.PI / 4;
-            for (let k = 0; k < 4; k++) {
-              this.spawnEnemyBullet(e.x, e.y, baseOffset + (k * Math.PI) / 2, 122, e.radius + 2, 3.2);
+            for (let k = 0; k < cfg.burstCount; k++) {
+              this.spawnEnemyBullet(
+                e.x,
+                e.y,
+                baseOffset + (k * Math.PI * 2) / cfg.burstCount,
+                cfg.bulletSpeed,
+                e.radius + 2,
+                cfg.bulletRadius,
+              );
             }
             e.spikePhaseParity = (parity + 1) % 2;
           } else if (e.spikeState === 'spiked' && e.stateTimer <= 0) {
             e.spikeState = 'calm';
-            e.stateTimer = 1.85 * cdMul;
+            e.stateTimer = cfg.calmDurationSec * cdMul;
           }
-          const chaseSpeed = e.spikeState === 'spiked' ? 18 : 30;
+          const chaseSpeed = e.spikeState === 'spiked' ? cfg.spikedMoveSpeed : cfg.calmMoveSpeed;
           e.vx += (toPlayer.x * chaseSpeed - e.vx) * Math.min(1, dt * PHYSICS.ENEMY_KNOCKBACK_DRAG);
           e.vy += (toPlayer.y * chaseSpeed - e.vy) * Math.min(1, dt * PHYSICS.ENEMY_KNOCKBACK_DRAG);
           break;
         }
         case 'sniper': {
+          const cfg = ENEMY_BALANCE.sniper;
           e.vx *= Math.exp(-PHYSICS.ENEMY_KNOCKBACK_DRAG * dt);
           e.vy *= Math.exp(-PHYSICS.ENEMY_KNOCKBACK_DRAG * dt);
           e.stateTimer -= dt;
@@ -1654,65 +1694,88 @@ export class GameEngine {
             if (e.burstCooldown <= 0) {
               const bx = Math.cos(e.angle);
               const by = Math.sin(e.angle);
-              this.spawnEnemyBullet(e.x, e.y, e.angle, 255, e.radius + 3, 3.5);
+              this.spawnEnemyBullet(
+                e.x,
+                e.y,
+                e.angle,
+                cfg.burstBulletSpeed,
+                e.radius + cfg.bulletOffset,
+                cfg.bulletRadius,
+              );
               this.spawnSparks(e.x + bx * 10, e.y + by * 10, bx, by, COLORS.bulletRed, 4, 40, 90);
               e.burstRemaining = (e.burstRemaining ?? 1) - 1;
-              e.burstCooldown = 0.14;
+              e.burstCooldown = cfg.burstCooldownSec;
             }
           }
 
           if (e.sniperState === 'cooldown') {
-            e.angle = this.rotateToward(e.angle, targetAngle, dt * 2.4);
+            e.angle = this.rotateToward(e.angle, targetAngle, dt * cfg.turnRateCooldown);
             if (e.stateTimer <= 0) {
               e.sniperState = 'tracking';
-              e.stateTimer = 0.92 * Math.max(0.75, cdMul);
+              e.stateTimer = cfg.trackingDurationSec * Math.max(cfg.trackingMinCooldownMul, cdMul);
             }
           } else if (e.sniperState === 'tracking') {
-            e.angle = this.rotateToward(e.angle, targetAngle, dt * 2.0);
+            e.angle = this.rotateToward(e.angle, targetAngle, dt * cfg.turnRateTracking);
             if (e.stateTimer <= 0) {
               e.sniperState = 'locked';
-              e.stateTimer = 0.36;
+              e.stateTimer = cfg.lockedDurationSec;
             }
           } else if (e.sniperState === 'locked') {
             if (e.stateTimer <= 0) {
               const bx = Math.cos(e.angle);
               const by = Math.sin(e.angle);
               if (e.isFanShot) {
-                const fanRad = (9 * Math.PI) / 180;
+                const fanRad = (cfg.fanSpreadDeg * Math.PI) / 180;
                 for (const off of [-fanRad, 0, fanRad]) {
-                  this.spawnEnemyBullet(e.x, e.y, e.angle + off, 245, e.radius + 3, 3.5);
+                  this.spawnEnemyBullet(
+                    e.x,
+                    e.y,
+                    e.angle + off,
+                    cfg.fanBulletSpeed,
+                    e.radius + cfg.bulletOffset,
+                    cfg.bulletRadius,
+                  );
                 }
               } else {
-                this.spawnEnemyBullet(e.x, e.y, e.angle, 255, e.radius + 3, 3.5);
+                this.spawnEnemyBullet(
+                  e.x,
+                  e.y,
+                  e.angle,
+                  cfg.burstBulletSpeed,
+                  e.radius + cfg.bulletOffset,
+                  cfg.bulletRadius,
+                );
                 e.burstRemaining = 1;
-                e.burstCooldown = 0.14;
+                e.burstCooldown = cfg.burstCooldownSec;
               }
               this.spawnSparks(e.x + bx * 10, e.y + by * 10, bx, by, COLORS.bulletRed, 5, 40, 100);
               e.sniperState = 'cooldown';
-              e.stateTimer = 1.05 * cdMul;
+              e.stateTimer = cfg.cooldownDurationSec * cdMul;
             }
           }
           break;
         }
         case 'bomb_bot': {
+          const cfg = ENEMY_BALANCE.bomb_bot;
           const distToPlayer = len(p.x - e.x, p.y - e.y);
           e.stateTimer = clamp((distToPlayer - 30) / 80, 0.2, 2.5);
-          e.vx += (toPlayer.x * 46 - e.vx) * Math.min(1, dt * PHYSICS.ENEMY_KNOCKBACK_DRAG);
-          e.vy += (toPlayer.y * 46 - e.vy) * Math.min(1, dt * PHYSICS.ENEMY_KNOCKBACK_DRAG);
+          e.vx += (toPlayer.x * cfg.moveSpeed - e.vx) * Math.min(1, dt * PHYSICS.ENEMY_KNOCKBACK_DRAG);
+          e.vy += (toPlayer.y * cfg.moveSpeed - e.vy) * Math.min(1, dt * PHYSICS.ENEMY_KNOCKBACK_DRAG);
           break;
         }
         case 'drone': {
+          const cfg = ENEMY_BALANCE.drone;
           e.stateTimer += dt;
-          e.angle += dt * 1.35;
+          e.angle += dt * cfg.spinRate;
           if (e.stationary) {
             e.vx *= Math.exp(-PHYSICS.ENEMY_KNOCKBACK_DRAG * dt);
             e.vy *= Math.exp(-PHYSICS.ENEMY_KNOCKBACK_DRAG * dt);
           } else {
-            const anchorX = 135 + Math.sin(e.stateTimer * 0.95 + e.id) * 65;
-            const anchorY = 140 + Math.cos(e.stateTimer * 0.7 + e.id) * 45;
+            const anchorX = 135 + Math.sin(e.stateTimer * 0.95 + e.id) * cfg.anchorAmplitudeX;
+            const anchorY = 140 + Math.cos(e.stateTimer * 0.7 + e.id) * cfg.anchorAmplitudeY;
             const toAnchor = normalizeOr(anchorX - e.x, anchorY - e.y, 0, 0);
             const anchorDist = len(anchorX - e.x, anchorY - e.y);
-            const moveSpeed = anchorDist > 5 ? 32 : 0;
+            const moveSpeed = anchorDist > 5 ? cfg.moveSpeed : 0;
             e.vx += (toAnchor.x * moveSpeed - e.vx) * Math.min(1, dt * 3.5);
             e.vy += (toAnchor.y * moveSpeed - e.vy) * Math.min(1, dt * 3.5);
           }
@@ -1749,10 +1812,17 @@ export class GameEngine {
                   e.fireTimer = 2.4;
                 }
               } else {
-                for (let k = 0; k < 5; k++) {
-                  this.spawnEnemyBullet(e.x, e.y, e.angle + (k * Math.PI * 2) / 5, 118, e.radius + 2, 3.2);
+                for (let k = 0; k < cfg.burstCount; k++) {
+                  this.spawnEnemyBullet(
+                    e.x,
+                    e.y,
+                    e.angle + (k * Math.PI * 2) / cfg.burstCount,
+                    cfg.bulletSpeed,
+                    e.radius + 2,
+                    cfg.bulletRadius,
+                  );
                 }
-                e.fireTimer = (1.9 + Math.random() * 0.5) * cdMul;
+                e.fireTimer = (cfg.cooldownBaseSec + Math.random() * cfg.cooldownJitterSec) * cdMul;
               }
               this.rings.push({
                 x: e.x,
@@ -1768,24 +1838,36 @@ export class GameEngine {
           break;
         }
         case 'boss': {
-          const bossTier = e.bossTier ?? Math.max(1, Math.floor(this.roomNumber / 5));
-          const isPhase2 = e.hp <= e.maxHp * 0.5;
+          const bossCfg = BOSS_BALANCE;
+          const bossTier = e.bossTier ?? Math.max(1, Math.floor(this.roomNumber / bossCfg.roomInterval));
+          const isPhase2 = e.hp <= e.maxHp * bossCfg.phase2HpRatio;
           const targetAngle = Math.atan2(p.y - e.y, p.x - e.x);
           const baseTurn =
             bossTier === 1
               ? isPhase2
-                ? 0.92
-                : 0.78
-              : (isPhase2 ? 1.02 : 0.9) + Math.min(0.45, (bossTier - 2) * 0.09);
+                ? bossCfg.turnRateTier1Phase2
+                : bossCfg.turnRateTier1Phase1
+              : (isPhase2 ? bossCfg.turnRateHighPhase2 : bossCfg.turnRateHighPhase1) +
+                Math.min(bossCfg.turnRateMaxTierBonus, (bossTier - 2) * bossCfg.turnRatePerTierBonus);
           e.angle = this.rotateToward(e.angle, targetAngle, dt * baseTurn);
 
           // Drift gently in upper/mid arena (faster horizontal sweep on Tier 2+)
-          const driftSpeed = bossTier >= 2 ? 0.8 + Math.min(0.4, (bossTier - 2) * 0.08) : 0.7;
-          const anchorX = 135 + Math.sin(this.roomTimer * driftSpeed) * (bossTier >= 2 ? 60 : 52);
-          const anchorY = 145 + Math.cos(this.roomTimer * 0.5) * 28;
+          const driftSpeed =
+            bossTier >= 2
+              ? bossCfg.driftSpeedHighBase +
+                Math.min(bossCfg.driftSpeedMaxBonus, (bossTier - 2) * bossCfg.driftSpeedPerTierBonus)
+              : bossCfg.driftSpeedTier1;
+          const anchorX =
+            135 +
+            Math.sin(this.roomTimer * driftSpeed) *
+              (bossTier >= 2 ? bossCfg.driftAmpXHigh : bossCfg.driftAmpXTier1);
+          const anchorY = 145 + Math.cos(this.roomTimer * 0.5) * bossCfg.driftAmpY;
           const toAnchor = normalizeOr(anchorX - e.x, anchorY - e.y, 0, 0);
           const anchorDist = len(anchorX - e.x, anchorY - e.y);
-          const moveSpeed = anchorDist > 6 ? 26 + Math.min(18, (bossTier - 1) * 3) : 0;
+          const moveSpeed =
+            anchorDist > 6
+              ? bossCfg.moveSpeedBase + Math.min(bossCfg.moveSpeedMaxBonus, (bossTier - 1) * bossCfg.moveSpeedPerTier)
+              : 0;
           e.vx += (toAnchor.x * moveSpeed - e.vx) * Math.min(1, dt * 3.5);
           e.vy += (toAnchor.y * moveSpeed - e.vy) * Math.min(1, dt * 3.5);
 
@@ -1797,12 +1879,17 @@ export class GameEngine {
                 this.fireBossRadialBurst(e, 0.26);
               } else if (pat === 2) {
                 const aim = e.telegraphAngle ?? Math.atan2(p.y - e.y, p.x - e.x);
-                this.spawnEnemyBullet(e.x, e.y, aim, 185, e.radius + 2, 3.5);
+                this.spawnEnemyBullet(e.x, e.y, aim, bossCfg.burstAimBulletSpeed, e.radius + 2, 3.5);
               } else if (pat === 3) {
                 this.fireBossRadialBurst(e, 0.18 * ((e.burstRemaining ?? 1) + 1));
               }
               e.burstRemaining = (e.burstRemaining ?? 1) - 1;
-              e.burstCooldown = pat === 2 ? 0.15 : pat === 3 ? 0.24 : 0.34;
+              e.burstCooldown =
+                pat === 2
+                  ? bossCfg.burstCooldownPat2Sec
+                  : pat === 3
+                    ? bossCfg.burstCooldownPat3Sec
+                    : bossCfg.burstCooldownPat0Sec;
             }
           }
 
@@ -1813,55 +1900,45 @@ export class GameEngine {
             e.bossPattern = nextPat;
             e.telegraphAngle = Math.atan2(p.y - e.y, p.x - e.x);
             e.bossPhase = 1; // Telegraph active pattern
-            e.stateTimer =
-              bossTier === 1
-                ? isPhase2
-                  ? 0.58
-                  : 0.7
-                : Math.max(0.34, (isPhase2 ? 0.48 : 0.58) - (bossTier - 2) * 0.03);
+            e.stateTimer = calcBossTelegraphDuration(bossTier, isPhase2);
           } else if (e.bossPhase === 1 && e.stateTimer <= 0) {
             const pat = e.bossPattern ?? 0;
             if (pat === 0) {
               this.fireBossRadialBurst(e, 0);
               e.burstRemaining = bossTier >= 4 ? 2 : 1;
-              e.burstCooldown = 0.32;
+              e.burstCooldown = bossCfg.burstCooldownPat0InitialSec;
             } else if (pat === 1) {
               const baseAim = e.telegraphAngle ?? Math.atan2(p.y - e.y, p.x - e.x);
-              const fanHalfCount = bossTier >= 4 ? 3 : 2;
-              const fanSpan = (26 * Math.PI) / 180;
+              const fanHalfCount =
+                bossTier >= 4 ? bossCfg.fanHalfCountTier4Plus : bossCfg.fanHalfCountBase;
+              const fanSpan = (bossCfg.fanSpanDeg * Math.PI) / 180;
               const total = fanHalfCount * 2 + 1;
               for (let k = 0; k < total; k++) {
                 const off = ((k / (total - 1)) * 2 - 1) * fanSpan;
-                this.spawnEnemyBullet(e.x, e.y, baseAim + off, 162, e.radius + 2, 3.5);
+                this.spawnEnemyBullet(e.x, e.y, baseAim + off, bossCfg.fanBulletSpeed, e.radius + 2, 3.5);
               }
               this.audio.playWeapon('shotgun', 0);
             } else if (pat === 2) {
               this.fireBossRadialBurst(e, 0);
               e.burstRemaining = bossTier >= 2 ? 3 : 2;
-              e.burstCooldown = 0.15;
+              e.burstCooldown = bossCfg.burstCooldownPat2Sec;
             } else {
               // Tier 2+ Spiral barrage + aimed center shot
               const baseAim = e.telegraphAngle ?? Math.atan2(p.y - e.y, p.x - e.x);
-              this.spawnEnemyBullet(e.x, e.y, baseAim, 195, e.radius + 2, 3.5);
+              this.spawnEnemyBullet(e.x, e.y, baseAim, bossCfg.spiralAimBulletSpeed, e.radius + 2, 3.5);
               this.fireBossRadialBurst(e, 0.15);
               e.burstRemaining = bossTier >= 4 ? 3 : 2;
-              e.burstCooldown = 0.24;
+              e.burstCooldown = bossCfg.burstCooldownPat3Sec;
             }
             e.bossPhase = 0;
-            const rawIdle =
-              bossTier === 1
-                ? isPhase2
-                  ? 1.85
-                  : 2.35
-                : Math.max(1.0, (isPhase2 ? 1.55 : 2.0) - (bossTier - 2) * 0.11);
-            e.stateTimer = rawIdle * DIFFICULTY_CONFIG[this.settings.difficulty].enemyCooldownMul;
+            e.stateTimer = calcBossIdleDuration(bossTier, isPhase2, this.settings.difficulty);
           }
           break;
         }
       }
 
       const preWallSpeed = len(e.vx, e.vy);
-      const wallHit = stepCircleArena(e, dt, 0.6);
+      const wallHit = stepCircleArena(e, dt, PHYSICS.ENEMY_WALL_RESTITUTION);
       if (wallHit.hitWall && e.slammedTimer > 0 && preWallSpeed >= PHYSICS.WALL_SLAM_SPEED_THRESHOLD) {
         e.slammedTimer = 0;
         this.audio.playWallSlam();
@@ -1869,7 +1946,7 @@ export class GameEngine {
         this.addShake(-wallHit.normalX, -wallHit.normalY, 4);
         this.addFloatingText(e.x, e.y - 12, 'WALL SLAM!', COLORS.textGold, 0.95);
         this.spawnSparks(e.x, e.y, wallHit.normalX, wallHit.normalY, COLORS.textGold, 10, 50, 140);
-        const kineticBonus = Math.floor((p.perks.kinetic_mastery ?? 0) * 0.5);
+        const kineticBonus = calcKineticBonus(p.perks.kinetic_mastery ?? 0);
         const slamDmg = COMBAT.WALL_SLAM_BONUS_DAMAGE + Math.round(this.getPerkPower('heavy_ram')) + kineticBonus;
         this.damageEnemy(e, slamDmg, 0, 0, e.x, e.y, true, true);
         if (this.tutorialActive && this.tutorialStageIndex === 0 && e.hp <= 0) {
@@ -1900,12 +1977,12 @@ export class GameEngine {
             this.detonateBombBot(e);
             if (this.tutorialResetDuringStep) return;
           } else if (e.kind === 'boss' && isBossFrontShieldHit(e, p.x, p.y)) {
-            resolveCircleCollision(p, e, 0.95);
+            resolveCircleCollision(p, e, PHYSICS.PLAYER_ENEMY_COLLISION_RESTITUTION);
             this.clampToArena(p);
             this.clampToArena(e);
             this.deflectOffBossShield(p.x, p.y);
           } else if (this.tutorialActive && this.tutorialStageIndex === 1) {
-            resolveCircleCollision(p, e, 0.95);
+            resolveCircleCollision(p, e, PHYSICS.PLAYER_ENEMY_COLLISION_RESTITUTION);
             this.clampToArena(p);
             this.clampToArena(e);
             this.audio.playShieldDeflect();
@@ -1916,7 +1993,7 @@ export class GameEngine {
             this.tutorialStageIndex === 2 &&
             this.tutorialDroneShielded
           ) {
-            resolveCircleCollision(p, e, 0.95);
+            resolveCircleCollision(p, e, PHYSICS.PLAYER_ENEMY_COLLISION_RESTITUTION);
             this.clampToArena(p);
             this.clampToArena(e);
             this.audio.playShieldDeflect();
@@ -1924,14 +2001,20 @@ export class GameEngine {
             this.addFloatingText(e.x, e.y - 16, 'DODGE WAVE FIRST!', COLORS.textCyan, 0.9);
           } else {
             const ramDir = normalizeOr(e.x - p.x, e.y - p.y, p.aimDirX, p.aimDirY);
-            resolveCircleCollision(p, e, 0.95);
+            resolveCircleCollision(p, e, PHYSICS.PLAYER_ENEMY_COLLISION_RESTITUTION);
             this.clampToArena(p);
             this.clampToArena(e);
-            const kineticBonus = Math.floor((p.perks.kinetic_mastery ?? 0) * 0.5);
-            const ramDmg = COMBAT.RAM_BASE_DAMAGE + (p.chargeTier >= 2 ? 1 : 0) + kineticBonus;
-            const knockSpeed = 290 + p.chargeTier * 35 + this.getPerkPower('heavy_ram') * 45;
-            e.slammedTimer = 0.8;
-            this.audio.playRam(p.chargeTier >= 2);
+            const kineticBonus = calcKineticBonus(p.perks.kinetic_mastery ?? 0);
+            const ramDmg =
+              COMBAT.RAM_BASE_DAMAGE +
+              (p.chargeTier >= COMBAT.RAM_CHARGED_TIER_MIN ? COMBAT.RAM_CHARGED_BONUS_DAMAGE : 0) +
+              kineticBonus;
+            const knockSpeed =
+              COMBAT.RAM_BASE_KNOCKBACK +
+              p.chargeTier * COMBAT.RAM_KNOCKBACK_PER_TIER +
+              this.getPerkPower('heavy_ram') * PERK_TUNING.heavyRamKnockbackPerPower;
+            e.slammedTimer = COMBAT.RAM_SLAM_TIMER_SEC;
+            this.audio.playRam(p.chargeTier >= COMBAT.RAM_CHARGED_TIER_MIN);
             this.triggerHitstop(COMBAT.HITSTOP_LIGHT_SEC);
             this.addShake(ramDir.x, ramDir.y, 3.5);
             this.damageEnemy(
@@ -1950,7 +2033,7 @@ export class GameEngine {
         } else {
           // Vulnerable: touching enemies hurts player
           const away = normalizeOr(p.x - e.x, p.y - e.y, 0, 1);
-          resolveCircleCollision(p, e, 0.7);
+          resolveCircleCollision(p, e, PHYSICS.PLAYER_VULN_COLLISION_RESTITUTION);
           this.clampToArena(p);
           this.clampToArena(e);
           if (e.kind === 'bomb_bot') {
@@ -1970,7 +2053,7 @@ export class GameEngine {
       for (let j = i + 1; j < this.enemies.length; j++) {
         const b = this.enemies[j];
         if (b.hp <= 0) continue;
-        const res = resolveCircleCollision(a, b, 0.6);
+        const res = resolveCircleCollision(a, b, PHYSICS.ENEMY_SEPARATION_RESTITUTION);
         if (res.collided) {
           this.clampToArena(a);
           this.clampToArena(b);
@@ -1990,7 +2073,7 @@ export class GameEngine {
     angle: number,
     speed: number,
     spawnOffset: number,
-    radius = 3.5,
+    radius: number = ENEMY_BALANCE.bulletDefaultRadius,
   ): void {
     const finalSpeed = speed * this.getEnemyBulletSpeedMul();
     const bx = Math.cos(angle);
@@ -2004,7 +2087,7 @@ export class GameEngine {
       vy: by * finalSpeed,
       radius,
       damage: 1,
-      life: 3.6,
+      life: ENEMY_BALANCE.bulletLifeSec,
       color: COLORS.bulletRed,
     });
   }
@@ -2012,9 +2095,9 @@ export class GameEngine {
   private fireBossRadialBurst(boss: Enemy, extraAngleOffset = 0): void {
     const burstIndex = (boss.bossBurstCount ?? 0) + 1;
     boss.bossBurstCount = burstIndex;
-    const bossTier = boss.bossTier ?? Math.max(1, Math.floor(this.roomNumber / 5));
-    const count = 9 + bossTier;
-    const baseSpeed = 132 + Math.min(48, Math.max(0, bossTier - 1) * 10);
+    const bossTier = boss.bossTier ?? Math.max(1, Math.floor(this.roomNumber / BOSS_BALANCE.roomInterval));
+    const count = calcBossRadialCount(bossTier);
+    const baseSpeed = calcBossRadialSpeed(bossTier);
     const offset = extraAngleOffset + (burstIndex % 2) * (Math.PI / count);
 
     for (let i = 0; i < count; i++) {
@@ -2045,14 +2128,14 @@ export class GameEngine {
           const away = normalizeOr(p.x - h.x, p.y - h.y, p.aimDirX, p.aimDirY);
           p.x = h.x + away.x * (p.radius + h.radius + 1);
           p.y = h.y + away.y * (p.radius + h.radius + 1);
-          const bumpSpeed = PHYSICS.BUMPER_BOUNCE_SPEED * (1 + p.perks.bounce_speed * 0.08);
+          const bumpSpeed = calcBumperBounceSpeed(p.perks.bounce_speed);
           p.vx = away.x * bumpSpeed;
           p.vy = away.y * bumpSpeed;
           p.aimDirX = away.x;
           p.aimDirY = away.y;
           p.armored = true;
           const prev = p.chargeTier;
-          const bumpCharge = 1 + p.perks.quick_charge;
+          const bumpCharge = 1 + (p.perks.quick_charge > 0 ? PERK_TUNING.quickChargeBumperBonus : 0);
           p.chargeTier = Math.min(COMBAT.MAX_CHARGE_TIER, p.chargeTier + bumpCharge);
           h.pulseTimer = 0.28;
           this.audio.playBumper();
@@ -2068,8 +2151,8 @@ export class GameEngine {
         } else if (h.kind === 'barrel') {
           const away = normalizeOr(p.x - h.x, p.y - h.y, -p.aimDirX, -p.aimDirY);
           if (p.armored) {
-            p.vx = away.x * Math.max(len(p.vx, p.vy), 240);
-            p.vy = away.y * Math.max(len(p.vx, p.vy), 240);
+            p.vx = away.x * Math.max(len(p.vx, p.vy), PHYSICS.BARREL_ARMORED_MIN_ESCAPE_SPEED);
+            p.vy = away.y * Math.max(len(p.vx, p.vy), PHYSICS.BARREL_ARMORED_MIN_ESCAPE_SPEED);
             p.x = h.x + away.x * (p.radius + h.radius + 12);
             p.y = h.y + away.y * (p.radius + h.radius + 12);
           }
@@ -2131,7 +2214,16 @@ export class GameEngine {
       if (e.hp <= 0 || e.id === skipEnemyId) continue;
       if (len(e.x - x, e.y - y) <= radius + e.radius) {
         const dir = normalizeOr(e.x - x, e.y - y, 0, -1);
-        this.damageEnemy(e, enemyDamage, dir.x * 200, dir.y * 200, x, y, true, true);
+        this.damageEnemy(
+          e,
+          enemyDamage,
+          dir.x * COMBAT.BOMB_BLAST_KNOCKBACK,
+          dir.y * COMBAT.BOMB_BLAST_KNOCKBACK,
+          x,
+          y,
+          true,
+          true,
+        );
       }
     }
 
@@ -2147,16 +2239,24 @@ export class GameEngine {
       this.damagePlayer(1, away.x, away.y);
     }
 
-    // Bomb Bot detonations release 6 radial crimson shrapnel bullets for Matrix dodging
+    // Bomb Bot detonations release radial crimson shrapnel bullets for Matrix dodging
     if (hurtsPlayerArmored && skipEnemyId !== undefined) {
-      for (let k = 0; k < 6; k++) {
-        this.spawnEnemyBullet(x, y, (k * Math.PI * 2) / 6, 130, 8, 3.2);
+      for (let k = 0; k < COMBAT.BOMB_SHRAPNEL_COUNT; k++) {
+        this.spawnEnemyBullet(
+          x,
+          y,
+          (k * Math.PI * 2) / COMBAT.BOMB_SHRAPNEL_COUNT,
+          COMBAT.BOMB_SHRAPNEL_SPEED,
+          COMBAT.BOMB_SHRAPNEL_OFFSET,
+          COMBAT.BOMB_SHRAPNEL_RADIUS,
+        );
       }
     }
   }
 
   private triggerExplosiveSlam(x: number, y: number, stacks: number): void {
-    const radius = COMBAT.EXPLOSIVE_SLAM_RADIUS + (stacks - 1) * 10;
+    const radius =
+      COMBAT.EXPLOSIVE_SLAM_RADIUS + (stacks - 1) * COMBAT.EXPLOSIVE_SLAM_RADIUS_PER_STACK;
     this.rings.push({
       x,
       y,
@@ -2170,7 +2270,16 @@ export class GameEngine {
       if (e.hp <= 0) continue;
       if (len(e.x - x, e.y - y) <= radius + e.radius) {
         const dir = normalizeOr(e.x - x, e.y - y, 0, -1);
-        this.damageEnemy(e, 2 + stacks, dir.x * 140, dir.y * 140, x, y, true, true);
+        this.damageEnemy(
+          e,
+          COMBAT.EXPLOSIVE_SLAM_BASE_DAMAGE + stacks,
+          dir.x * COMBAT.EXPLOSIVE_SLAM_KNOCKBACK,
+          dir.y * COMBAT.EXPLOSIVE_SLAM_KNOCKBACK,
+          x,
+          y,
+          true,
+          true,
+        );
       }
     }
   }
@@ -2199,8 +2308,9 @@ export class GameEngine {
       return;
     }
 
-    const isWeakspotCrit = enemy.kind === 'boss' && !ignoreShield && dmg >= 2;
-    const totalDmg = dmg + (isWeakspotCrit ? 1 : 0);
+    const isWeakspotCrit =
+      enemy.kind === 'boss' && !ignoreShield && dmg >= COMBAT.BOSS_WEAKSPOT_MIN_DAMAGE;
+    const totalDmg = dmg + (isWeakspotCrit ? COMBAT.BOSS_WEAKSPOT_CRIT_BONUS : 0);
     enemy.hp -= totalDmg;
     enemy.hitFlash = 0.12;
     enemy.vx += kx;
@@ -2234,7 +2344,7 @@ export class GameEngine {
   }
 
   private deflectOffBossShield(x: number, y: number): void {
-    if (this.timeElapsed - this.lastShieldDeflectTime < 0.08) return;
+    if (this.timeElapsed - this.lastShieldDeflectTime < COMBAT.SHIELD_DEFLECT_COOLDOWN_SEC) return;
     this.lastShieldDeflectTime = this.timeElapsed;
     this.audio.playShieldDeflect();
     this.spawnSparks(x, y, 0, 1, COLORS.bossShield, 7, 50, 120);
@@ -2242,22 +2352,24 @@ export class GameEngine {
   }
 
   private onEnemyKilled(enemy: Enemy, isBankOrCharged: boolean): void {
-    this.multiKillTimer = 0.6;
+    this.multiKillTimer = FLOW.MULTIKILL_WINDOW_SEC;
     this.multiKillCount += 1;
     this.audio.playKill(this.multiKillCount);
 
-    if (isBankOrCharged || this.multiKillCount >= 2) {
+    if (isBankOrCharged || this.multiKillCount >= FLOW.MULTIKILL_FLOW_MIN_COUNT) {
       const refundBonus =
-        this.player.perks.focus_kill_refund > 0 && this.postSlowMoLaunchTimer > 0 ? 0.5 : 0;
+        this.player.perks.focus_kill_refund > 0 && this.postSlowMoLaunchTimer > 0
+          ? FLOW.FOCUS_KILL_REFUND_GAIN
+          : 0;
       if (refundBonus > 0) this.postSlowMoLaunchTimer = 0;
       this.flowMultiplier = Math.min(
         this.getMaxFlowMultiplier(),
-        +(this.flowMultiplier + 0.5 + refundBonus).toFixed(1),
+        +(this.flowMultiplier + FLOW.KILL_GAIN + refundBonus).toFixed(1),
       );
       this.updateMusicIntensity();
     }
 
-    const basePoints = enemy.kind === 'boss' ? 500 : 100;
+    const basePoints = enemy.kind === 'boss' ? FLOW.BOSS_KILL_POINTS : FLOW.ENEMY_KILL_POINTS;
     const gained = Math.round(basePoints * this.flowMultiplier * this.getScoreMultiplier());
     this.score += gained;
 
@@ -2406,13 +2518,20 @@ export class GameEngine {
       }
 
       if (!this.tookDamageThisRoom) {
-        const noHitGain = 0.5 + this.player.perks.flow_surge * 0.5;
+        const noHitGain =
+          FLOW.NO_HIT_BASE_GAIN +
+          (this.player.perks.flow_surge > 0 ? FLOW.NO_HIT_SURGE_BONUS : 0);
         this.flowMultiplier = Math.min(
           this.getMaxFlowMultiplier(),
           +(this.flowMultiplier + noHitGain).toFixed(1),
         );
       }
-      const clearBonus = Math.round(this.roomNumber * 100 * this.flowMultiplier * this.getScoreMultiplier());
+      const clearBonus = Math.round(
+        this.roomNumber *
+          FLOW.ROOM_CLEAR_POINTS_PER_ROOM *
+          this.flowMultiplier *
+          this.getScoreMultiplier(),
+      );
       this.score += clearBonus;
       if (this.score > this.bestScore) this.bestScore = this.score;
       if (this.roomNumber > this.bestRoom) this.bestRoom = this.roomNumber;
@@ -2519,7 +2638,7 @@ export class GameEngine {
       CONTROLS.MIN_PULL_SENSITIVITY_PX,
       this.settings.pullSensitivityPx,
     );
-    const pullRatio = clamp(pullDist / maxPull, 0.22, 1.0);
+    const pullRatio = clamp(pullDist / maxPull, PHYSICS.MIN_PULL_RATIO, 1.0);
     const maxBounces = CONTROLS.BASE_PREVIEW_BOUNCES + this.player.perks.preview_bounce;
 
     const previewPoints =

@@ -1,13 +1,15 @@
 import './style.css';
 import { registerSW } from 'virtual:pwa-register';
 import {
-  CANVAS_HEIGHT,
-  CANVAS_WIDTH,
   COMBAT,
   CONTROLS,
   DIFFICULTY_CONFIG,
   DIFFICULTY_ORDER,
   RARITY_META,
+} from './game/balance.ts';
+import {
+  CANVAS_HEIGHT,
+  CANVAS_WIDTH,
 } from './game/constants.ts';
 import { DifficultyId, DraftOption, WeaponId } from './game/entities.ts';
 import { GameEngine, GamePhase, RunSummary } from './game/engine.ts';
@@ -188,7 +190,7 @@ function renderTitleOverlay(): string {
         ${bestRow}
 
         <div class="guide-list">
-          <div><span class="guide-tag tag-cyan">DRAG</span> <strong>Slingshot Aim:</strong> Hold or drag for 0.12x slow-mo Focus Ring + banked preview.</div>
+          <div><span class="guide-tag tag-cyan">DRAG</span> <strong>Slingshot Aim:</strong> Hold or drag for ${CONTROLS.AIM_TIME_SCALE}x slow-mo Focus Ring + banked preview.</div>
           <div><span class="guide-tag tag-gold">TAP</span> <strong>Brake &amp; Fire:</strong> Quick tap mid-flight stops &amp; fires along your nose chevron.</div>
           <div><span class="guide-tag tag-red">RED</span> <strong>Red Means Dead:</strong> Red spikes, bombs &amp; lasers pierce armor!</div>
         </div>

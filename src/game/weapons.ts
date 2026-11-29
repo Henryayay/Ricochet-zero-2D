@@ -1,4 +1,10 @@
-import { ARENA, COLORS, COMBAT, RARITY_META } from './constants';
+import {
+  calcOrdnanceBonus,
+  COMBAT,
+  RARITY_META,
+  WEAPON_BALANCE,
+} from './balance';
+import { ARENA, COLORS } from './constants';
 import {
   allocEntityId,
   ArcEffect,
@@ -53,71 +59,7 @@ export const WEAPON_META: Record<
   },
 };
 
-export const WEAPON_MOD_META: Record<
-  WeaponModId,
-  { weapon: WeaponId; title: string; description: string }
-> = {
-  rail_beams: {
-    weapon: 'railgun',
-    title: 'Split Prism',
-    description: 'Fires 2 narrow angled laser beams.',
-  },
-  rail_width: {
-    weapon: 'railgun',
-    title: 'Overcharged Bore',
-    description: '+2px laser width and +1 beam damage.',
-  },
-  rail_bounce: {
-    weapon: 'railgun',
-    title: 'Mirror Lens',
-    description: 'Laser beam reflects 1 time off arena walls.',
-  },
-  shot_pellets: {
-    weapon: 'shotgun',
-    title: 'Buckshot Drum',
-    description: '+2 pellets per blast with tighter choke.',
-  },
-  shot_bounce: {
-    weapon: 'shotgun',
-    title: 'Rubber Slugs',
-    description: 'Pellets bounce 1 time off arena walls.',
-  },
-  shot_caliber: {
-    weapon: 'shotgun',
-    title: 'Heavy Slugs',
-    description: '+1 pellet damage and heavier knockback.',
-  },
-  saw_count: {
-    weapon: 'sawblade',
-    title: 'Twin Blades',
-    description: 'Launches 2 tight spinning sawblades.',
-  },
-  saw_bounce: {
-    weapon: 'sawblade',
-    title: 'Perpetual Edge',
-    description: '+1 wall bounce and +12% blade speed.',
-  },
-  saw_size: {
-    weapon: 'sawblade',
-    title: 'Giant Buzzsaw',
-    description: '+2px blade radius and +1 slice damage.',
-  },
-  arc_jumps: {
-    weapon: 'arccoil',
-    title: 'Tesla Relay',
-    description: '+1 lightning chain jump and +18px chain reach.',
-  },
-  arc_fork: {
-    weapon: 'arccoil',
-    title: 'Dual Emitter',
-    description: 'Fires 2 forward lightning arcs.',
-  },
-  arc_overload: {
-    weapon: 'arccoil',
-    title: 'High Voltage',
-    description: '+1 shock damage and +18px forward range.',
-  },
-};
+export { WEAPON_MOD_META } from './balance';
 
 export const WEAPON_MODS_BY_WEAPON: Record<WeaponId, readonly WeaponModId[]> = {
   railgun: ['rail_beams', 'rail_width', 'rail_bounce'],
@@ -163,7 +105,7 @@ function getModPotency(player: PlayerState, modId: WeaponModId): number {
 }
 
 function getOrdnanceBonus(player: PlayerState): number {
-  return Math.floor((player.perks?.ordnance_caliber ?? 0) * 0.5);
+  return calcOrdnanceBonus(player.perks?.ordnance_caliber ?? 0);
 }
 
 function rotateVec(dx: number, dy: number, angleRad: number): Vec2 {
@@ -255,16 +197,22 @@ function fireRailgun(
   const widthPotency = getModPotency(player, 'rail_width');
   const bounceRank = getModRank(player, 'rail_bounce');
 
-  const beamOffsets = getSpreadOffsetsDeg(beamsRank, 3.5, 3.5);
-  const width = 2 + tier * 1.5 + widthPotency * 1.8;
+  const rail = WEAPON_BALANCE.railgun;
+  const beamOffsets = getSpreadOffsetsDeg(beamsRank, rail.spreadDegPerRank, rail.spreadDegPerRank);
+  const width = rail.baseWidth + tier * rail.widthPerTier + widthPotency * rail.widthPerPotency;
   const bonus = Math.max(0, ctx.bonusDamage ?? 0);
-  const dmg = 2 + tier * 2 + Math.round(widthPotency) + getOrdnanceBonus(player) + bonus;
-  const repeatHitDmg = Math.max(1, Math.floor(dmg * 0.4));
+  const dmg =
+    rail.baseDamage +
+    tier * rail.damagePerTier +
+    Math.round(widthPotency) +
+    getOrdnanceBonus(player) +
+    bonus;
+  const repeatHitDmg = Math.max(1, Math.floor(dmg * rail.repeatHitDamageRatio));
   const hitstop =
     tier >= 2 ? COMBAT.HITSTOP_HEAVY_SEC : COMBAT.HITSTOP_LIGHT_SEC;
   const color = COLORS.playerBullet;
-  const beamHalfWidth = width * 0.5 + 1.5;
-  const kbSpeed = 110 + tier * 25;
+  const beamHalfWidth = width * 0.5 + rail.hitHalfWidthPad;
+  const kbSpeed = rail.baseKnockback + tier * rail.knockbackPerTier;
 
   let hitSomething = false;
   const hitEnemies = new Set<number>();
@@ -278,7 +226,10 @@ function fireRailgun(
         ? rawPath
         : [
             { x: player.x, y: player.y },
-            { x: player.x + beamDir.x * 480, y: player.y + beamDir.y * 480 },
+            {
+              x: player.x + beamDir.x * rail.fallbackRayLength,
+              y: player.y + beamDir.y * rail.fallbackRayLength,
+            },
           ];
 
     for (let s = 0; s < path.length - 1; s++) {
@@ -298,8 +249,8 @@ function fireRailgun(
         y2: segEnd.y,
         width,
         color,
-        life: 0.18 + tier * 0.03,
-        maxLife: 0.18 + tier * 0.03,
+        life: rail.beamLifeBaseSec + tier * rail.beamLifePerTierSec,
+        maxLife: rail.beamLifeBaseSec + tier * rail.beamLifePerTierSec,
       });
 
       for (const enemy of [...ctx.enemies]) {
@@ -386,23 +337,28 @@ function fireShotgun(
   const shotBounceRank = getModRank(player, 'shot_bounce');
   const caliberPotency = getModPotency(player, 'shot_caliber');
 
-  const pelletCount = 5 + tier + pelletsRank * 2;
-  const totalSpread = ((22 - pelletsRank * 4) * Math.PI) / 180;
+  const shot = WEAPON_BALANCE.shotgun;
+  const pelletCount = shot.basePellets + tier * shot.pelletsPerTier + pelletsRank * shot.pelletsPerRank;
+  const totalSpread = ((shot.baseSpreadDeg - pelletsRank * shot.spreadTightenDegPerRank) * Math.PI) / 180;
   const baseAngle = Math.atan2(dy, dx);
   const ordnanceBonus = getOrdnanceBonus(player);
   const bonus = Math.max(0, ctx.bonusDamage ?? 0) + (ordnanceBonus - Math.floor(ordnanceBonus * 0.5));
-  const dmg = 1 + (tier >= 2 ? 1 : 0) + Math.round(caliberPotency) + Math.floor(ordnanceBonus * 0.5);
+  const dmg =
+    shot.baseDamage +
+    (tier >= shot.tier2MinTier ? shot.tier2BonusDamage : 0) +
+    Math.round(caliberPotency) +
+    Math.floor(ordnanceBonus * 0.5);
   const centerPelletIdx = Math.floor(pelletCount / 2);
-  const knockback = 250 + tier * 35 + caliberPotency * 45;
-  const speed = 460;
-  const life = 0.36 + shotBounceRank * 0.16;
-  const piercesLeft = tier >= 2 ? 1 : 0;
+  const knockback = shot.baseKnockback + tier * shot.knockbackPerTier + caliberPotency * shot.knockbackPerPotency;
+  const speed = shot.pelletSpeed;
+  const life = shot.baseLifeSec + shotBounceRank * shot.lifePerBounceRankSec;
+  const piercesLeft = tier >= shot.pierceMinTier ? shot.piercesAtTier2 : 0;
   const color = COLORS.playerBullet;
-  const spawnOffset = player.radius + 3;
+  const spawnOffset = player.radius + shot.spawnOffsetPad;
 
   for (let i = 0; i < pelletCount; i++) {
     const t = pelletCount === 1 ? 0.5 : i / (pelletCount - 1);
-    const jitter = (Math.random() - 0.5) * 0.04;
+    const jitter = (Math.random() - 0.5) * shot.spreadJitterRad;
     const angle = baseAngle + (t - 0.5) * totalSpread + jitter;
     const vx = Math.cos(angle) * speed;
     const vy = Math.sin(angle) * speed;
@@ -414,7 +370,7 @@ function fireShotgun(
       y: player.y + Math.sin(angle) * spawnOffset,
       vx,
       vy,
-      radius: i === centerPelletIdx ? 3 : 2.5,
+      radius: i === centerPelletIdx ? shot.pelletRadiusCenter : shot.pelletRadiusOuter,
       damage: dmg + (i === centerPelletIdx ? bonus : 0),
       life,
       maxLife: life,
@@ -425,9 +381,9 @@ function fireShotgun(
       bouncesDone: 0,
       piercesLeft,
       hitEnemyIds: [],
-      slamTimerSec: 0.65,
-      pointBlankBonus: 1,
-      pointBlankWindowSec: 0.13,
+      slamTimerSec: shot.slamTimerSec,
+      pointBlankBonus: shot.pointBlankBonus,
+      pointBlankWindowSec: shot.pointBlankWindowSec,
     });
   }
 
@@ -458,7 +414,7 @@ function fireShotgun(
   });
 
   // Built-in armored backward recoil escape dash
-  const recoilSpeed = 245 + tier * 42;
+  const recoilSpeed = shot.recoilSpeedBase + tier * shot.recoilSpeedPerTier;
   player.vx = -dx * recoilSpeed;
   player.vy = -dy * recoilSpeed;
   player.armored = true;
@@ -489,24 +445,28 @@ function fireSawblade(
   const bounceRank = getModRank(player, 'saw_bounce');
   const sizePotency = getModPotency(player, 'saw_size');
 
-  const bladeOffsets = getSpreadOffsetsDeg(countRank, 8, 8);
-  const speed = (340 + tier * 30) * (1 + bounceRank * 0.12);
-  const bouncesLeft = 2 + tier + bounceRank;
+  const saw = WEAPON_BALANCE.sawblade;
+  const bladeOffsets = getSpreadOffsetsDeg(countRank, saw.spreadDegPerRank, saw.spreadDegPerRank);
+  const speed = (saw.baseSpeed + tier * saw.speedPerTier) * (1 + bounceRank * saw.speedBonusPerBounceRank);
+  const bouncesLeft = saw.baseBounces + tier + bounceRank;
   const bonus = Math.max(0, ctx.bonusDamage ?? 0);
-  const baseDamage = 2 + tier + Math.round(sizePotency) + getOrdnanceBonus(player);
-  const radius = 7 + (tier >= 2 ? 1 : 0) + Math.min(5, Math.round(sizePotency * 1.6));
+  const baseDamage = saw.baseDamage + tier * saw.damagePerTier + Math.round(sizePotency) + getOrdnanceBonus(player);
+  const radius =
+    saw.baseRadius +
+    (tier >= saw.tier2MinTier ? saw.tier2BonusRadius : 0) +
+    Math.min(saw.maxBonusRadius, Math.round(sizePotency * saw.radiusPerPotency));
   const color = COLORS.playerBullet;
 
   for (let i = 0; i < bladeOffsets.length; i++) {
     const offsetRad = bladeOffsets[i];
     const bladeDir = rotateVec(dx, dy, offsetRad);
     const spawnX = clamp(
-      player.x + bladeDir.x * (player.radius + radius + 2),
+      player.x + bladeDir.x * (player.radius + radius + saw.spawnOffsetPad),
       ARENA.left + radius,
       ARENA.right - radius,
     );
     const spawnY = clamp(
-      player.y + bladeDir.y * (player.radius + radius + 2),
+      player.y + bladeDir.y * (player.radius + radius + saw.spawnOffsetPad),
       ARENA.top + radius,
       ARENA.bottom - radius,
     );
@@ -559,12 +519,13 @@ function pickForwardArcTarget(
     const dist = len(ox, oy);
     if (dist > range + enemy.radius) continue;
 
+    const arcCfg = WEAPON_BALANCE.arccoil;
     const forwardDot = dist < 1e-3 ? 1 : (ox * dx + oy * dy) / dist;
-    const pointBlank = dist <= player.radius + enemy.radius + 10;
-    if (!pointBlank && forwardDot < 0.64) continue;
+    const pointBlank = dist <= player.radius + enemy.radius + arcCfg.pointBlankExtraDist;
+    if (!pointBlank && forwardDot < arcCfg.forwardDotThreshold) continue;
 
     // Prefer targets well-aligned along the nose chevron (skill-based aiming)
-    const alignScore = dist * (1.35 - 0.35 * Math.max(0, forwardDot));
+    const alignScore = dist * (1 + arcCfg.alignPenaltyWeight - arcCfg.alignPenaltyWeight * Math.max(0, forwardDot));
     if (alignScore < bestEnemyScore) {
       bestEnemyScore = alignScore;
       bestEnemyDist = dist;
@@ -583,11 +544,12 @@ function pickForwardArcTarget(
     const dist = len(ox, oy);
     if (dist > range + hazard.radius) continue;
 
+    const arcCfg = WEAPON_BALANCE.arccoil;
     const forwardDot = dist < 1e-3 ? 1 : (ox * dx + oy * dy) / dist;
-    const pointBlank = dist <= player.radius + hazard.radius + 10;
-    if (!pointBlank && forwardDot < 0.64) continue;
+    const pointBlank = dist <= player.radius + hazard.radius + arcCfg.pointBlankExtraDist;
+    if (!pointBlank && forwardDot < arcCfg.forwardDotThreshold) continue;
 
-    const alignScore = dist * (1.35 - 0.35 * Math.max(0, forwardDot));
+    const alignScore = dist * (1 + arcCfg.alignPenaltyWeight - arcCfg.alignPenaltyWeight * Math.max(0, forwardDot));
     if (alignScore < bestHazardScore) {
       bestHazardScore = alignScore;
       bestHazardDist = dist;
@@ -609,13 +571,19 @@ function fireArcCoil(
   const forkRank = getModRank(player, 'arc_fork');
   const overloadPotency = getModPotency(player, 'arc_overload');
 
-  const range = 104 + tier * 18 + Math.round(overloadPotency * 16);
-  const chainRange = 105 + jumpsRank * 18;
-  const maxJumps = 2 + tier + jumpsRank;
+  const arcCfg = WEAPON_BALANCE.arccoil;
+  const range = arcCfg.baseRange + tier * arcCfg.rangePerTier + Math.round(overloadPotency * arcCfg.rangePerPotency);
+  const chainRange = arcCfg.baseChainRange + jumpsRank * arcCfg.chainRangePerRank;
+  const maxJumps = arcCfg.baseMaxJumps + tier + jumpsRank;
   const bonus = Math.max(0, ctx.bonusDamage ?? 0);
   const ordnanceBonus = getOrdnanceBonus(player);
-  const primaryDmg = 2 + tier + Math.round(overloadPotency) + ordnanceBonus + bonus;
-  const chainDmg = 1 + tier + Math.round(overloadPotency) + Math.floor(ordnanceBonus * 0.5);
+  const primaryDmg =
+    arcCfg.basePrimaryDamage + tier * arcCfg.damagePerTier + Math.round(overloadPotency) + ordnanceBonus + bonus;
+  const chainDmg =
+    arcCfg.baseChainDamage +
+    tier * arcCfg.damagePerTier +
+    Math.round(overloadPotency) +
+    Math.floor(ordnanceBonus * 0.5);
   const forkCount = 1 + forkRank;
   const color = COLORS.playerBullet;
 
@@ -690,7 +658,7 @@ function fireArcCoil(
       const isPrimary = jumpsUsed === 0;
       const baseDmg = isPrimary ? primaryDmg : chainDmg;
       const dmg = everHitEnemies.has(bestEnemy.id)
-        ? Math.max(1, Math.floor(baseDmg * 0.5))
+        ? Math.max(1, Math.floor(baseDmg * arcCfg.multiForkHitDamageRatio))
         : baseDmg;
       const pushDir = normalizeOr(
         bestEnemy.x - anchorX,
@@ -698,7 +666,9 @@ function fireArcCoil(
         dx,
         dy,
       );
-      const kb = isPrimary ? 105 + tier * 20 : 70 + tier * 15;
+      const kb = isPrimary
+        ? arcCfg.primaryKnockbackBase + tier * arcCfg.primaryKnockbackPerTier
+        : arcCfg.chainKnockbackBase + tier * arcCfg.chainKnockbackPerTier;
 
       ctx.arcs.push({
         points: buildJaggedArc(anchorX, anchorY, bestEnemy.x, bestEnemy.y, 5, 8),
@@ -770,7 +740,7 @@ function fireArcCoil(
         dx,
         dy,
       );
-      const kb = 70 + tier * 15;
+      const kb = arcCfg.chainKnockbackBase + tier * arcCfg.chainKnockbackPerTier;
 
       ctx.arcs.push({
         points: buildJaggedArc(anchorX, anchorY, nextEnemy.x, nextEnemy.y, 4, 7),
@@ -790,7 +760,7 @@ function fireArcCoil(
 
       hitEnemies.add(nextEnemy.id);
       const jumpDmg = everHitEnemies.has(nextEnemy.id)
-        ? Math.max(1, Math.floor(chainDmg * 0.5))
+        ? Math.max(1, Math.floor(chainDmg * arcCfg.multiForkHitDamageRatio))
         : chainDmg;
       everHitEnemies.add(nextEnemy.id);
       anyEnemyHit = true;
@@ -823,8 +793,8 @@ function fireArcCoil(
     }
 
     if (jumpsUsed === 0) {
-      const reach = range * 0.72;
-      const spreadAngle = forkCount > 1 ? (f - (forkCount - 1) * 0.5) * 0.28 : 0;
+      const reach = range * arcCfg.emptyForkReachRatio;
+      const spreadAngle = forkCount > 1 ? (f - (forkCount - 1) * 0.5) * arcCfg.emptyForkSpreadRad : 0;
       const arcDir = rotateVec(dx, dy, spreadAngle);
       const tipX = clamp(player.x + arcDir.x * reach, ARENA.left + 4, ARENA.right - 4);
       const tipY = clamp(player.y + arcDir.y * reach, ARENA.top + 4, ARENA.bottom - 4);
@@ -852,7 +822,7 @@ function fireArcCoil(
   });
 
   if (anyEnemyHit) {
-    ctx.onHitstop(tier >= 2 ? COMBAT.HITSTOP_LIGHT_SEC : 0.014);
+    ctx.onHitstop(tier >= 2 ? COMBAT.HITSTOP_LIGHT_SEC : COMBAT.HITSTOP_ARC_UNCHARGED_SEC);
   }
 
   ctx.onShake(dx, dy, 2.0 + tier * 0.9);

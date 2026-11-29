@@ -1,10 +1,9 @@
+import { COMBAT, OVERHEAT } from './balance.ts';
 import {
   ARENA,
   CANVAS_HEIGHT,
   CANVAS_WIDTH,
   COLORS,
-  COMBAT,
-  OVERHEAT,
 } from './constants.ts';
 import type {
   ArcEffect,

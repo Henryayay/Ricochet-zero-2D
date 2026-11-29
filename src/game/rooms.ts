@@ -1,10 +1,29 @@
 import {
+  BOSS_BALANCE,
+  calcBossInitialIdleTimer,
+  calcBossScaledHp,
+  calcEnemyScaledHp,
+  calcRoomEnemyCount,
   COMBAT,
-  DIFFICULTY_CONFIG,
+  DRAFT_BALANCE,
+  ENEMY_BALANCE,
+  formatMasteryPerkDescription,
+  getBossEscortKinds,
+  getEnemyKindPool,
+  getMasteryRankGain,
+  getNextRarity,
+  HAZARD_BALANCE,
+  MASTERY_PERKS,
   PERK_MAX_RANKS,
+  PERK_META,
   RARITY_META,
-  RARITY_ORDER,
-} from './constants';
+  rollDraftRarity,
+  ROOM_BALANCE,
+  SCALABLE_PERKS,
+  SCALABLE_WEAPON_MODS,
+  STANDARD_PERKS,
+  WEAPON_MOD_META,
+} from './balance';
 import {
   allocEntityId,
   DifficultyId,
@@ -19,195 +38,17 @@ import {
   WeaponId,
   WeaponModId,
 } from './entities';
-import { WEAPON_META, WEAPON_MOD_META, WEAPON_MODS_BY_WEAPON } from './weapons';
+import { WEAPON_META, WEAPON_MODS_BY_WEAPON } from './weapons';
 
-export const PERK_META: Record<PerkId, { title: string; description: string }> = {
-  preview_bounce: {
-    title: '+1 Aim Preview Bounce',
-    description: 'Trajectory preview shows an extra wall bank.',
-  },
-  explosive_slam: {
-    title: 'Explosive Wall Slams',
-    description: 'Wall-slammed foes trigger a shockwave blast.',
-  },
-  brake_shockwave: {
-    title: 'Brake Shockwave',
-    description: 'Charged Brake Tap clears nearby bullets.',
-  },
-  longer_focus: {
-    title: 'Longer Focus Ring',
-    description: 'Extends your slow-mo aiming window.',
-  },
-  max_shield: {
-    title: '+1 Max Shield',
-    description: '+1 Max Shield (up to 3) and restores Shield.',
-  },
-  bounce_speed: {
-    title: 'Higher Bounce Speed',
-    description: 'Boosts wall bounce speed & max launch power.',
-  },
-  air_drag_tune: {
-    title: 'Low-Friction Hull',
-    description: 'Reduces air drag so launches glide farther.',
-  },
-  heavy_ram: {
-    title: 'Kinetic Bumper',
-    description: 'Boosts ram knockback and Wall Slam bonus damage.',
-  },
-  quick_charge: {
-    title: 'Capacitor Banks',
-    description: '2nd wall bounce hits 3x MAX; Bumpers grant +2 Charge.',
-  },
-  overheat_vent: {
-    title: 'Thermal Sink',
-    description: 'Delays arena Overheat countdown.',
-  },
-  momentum_edge: {
-    title: 'Momentum Payload',
-    description: 'Fast Brake Tap (290+ px/s) deals bonus damage.',
-  },
-  flow_surge: {
-    title: 'Adrenaline Flow',
-    description: 'Flow cap 7.0x; no-hit clears grant +1.0 Flow.',
-  },
-  vital_core: {
-    title: 'Reinforced Core',
-    description: '+1 Max HP (up to 4) and restores +1 HP.',
-  },
-  field_repair: {
-    title: 'Nano Patch',
-    description: 'Restores +1 HP immediately.',
-  },
-  ricochet_crit: {
-    title: 'Bank Shot Mastery',
-    description: '2x+ Charged shots deal bonus damage.',
-  },
-  perfect_brake: {
-    title: 'Apex Snap-Shot',
-    description: 'Brake Tap within 0.22s of wall bounce deals bonus damage.',
-  },
-  focus_kill_refund: {
-    title: 'Bullet Time Flow',
-    description: 'Kills right after slow-mo launch grant +0.5 Flow.',
-  },
-  kinetic_mastery: {
-    title: 'Kinetic Overdrive',
-    description: 'Repeatable: boosts Ram & Wall Slam damage.',
-  },
-  ordnance_caliber: {
-    title: 'Ordnance Tuning',
-    description: 'Repeatable: boosts primary weapon damage.',
-  },
-  velocity_tuning: {
-    title: 'Hyper Bearings',
-    description: 'Repeatable: boosts launch speed & max Flow cap.',
-  },
-  overclock_score: {
-    title: 'Telemetry Overclock',
-    description: 'Repeatable: boosts all score gained.',
-  },
-};
-
-export const SCALABLE_PERKS: ReadonlySet<PerkId> = new Set([
-  'explosive_slam',
-  'brake_shockwave',
-  'longer_focus',
-  'bounce_speed',
-  'air_drag_tune',
-  'heavy_ram',
-  'overheat_vent',
-  'momentum_edge',
-  'ricochet_crit',
-  'perfect_brake',
-]);
-
-export const SCALABLE_WEAPON_MODS: ReadonlySet<WeaponModId> = new Set([
-  'rail_width',
-  'shot_caliber',
-  'saw_size',
-  'arc_overload',
-]);
-
-export const STANDARD_PERKS: readonly PerkId[] = [
-  'preview_bounce',
-  'explosive_slam',
-  'brake_shockwave',
-  'longer_focus',
-  'max_shield',
-  'bounce_speed',
-  'air_drag_tune',
-  'heavy_ram',
-  'quick_charge',
-  'overheat_vent',
-  'momentum_edge',
-  'flow_surge',
-  'vital_core',
-  'field_repair',
-  'ricochet_crit',
-  'perfect_brake',
-  'focus_kill_refund',
-];
-
-export const MASTERY_PERKS: readonly PerkId[] = [
-  'kinetic_mastery',
-  'ordnance_caliber',
-  'velocity_tuning',
-  'overclock_score',
-];
-
-const MASTERY_RANKS_BY_RARITY: Record<RarityId, number> = {
-  common: 1,
-  rare: 2,
-  epic: 3,
-  heroic: 4,
-  mythic: 5,
-};
-
-export function getMasteryRankGain(rarity: RarityId): number {
-  return MASTERY_RANKS_BY_RARITY[rarity];
-}
-
-export function getRarityMultiplier(rarity: RarityId = 'common'): number {
-  return RARITY_META[rarity].multiplier;
-}
-
-export function getNextRarity(rarity: RarityId): RarityId | null {
-  const idx = RARITY_ORDER.indexOf(rarity);
-  if (idx < 0 || idx >= RARITY_ORDER.length - 1) return null;
-  return RARITY_ORDER[idx + 1];
-}
-
-export function rollDraftRarity(
-  roomNumber: number,
-  flowMultiplier = 1.0,
-  minRarity: RarityId = 'common',
-): RarityId {
-  const roomFactor = Math.max(0, roomNumber - 1);
-  const flowFactor = Math.max(0, flowMultiplier - 1);
-
-  const rawWeights: Record<RarityId, number> = {
-    common: Math.max(8, 66 - roomFactor * 1.9 - flowFactor * 5),
-    rare: 24 + Math.min(20, roomFactor * 0.7),
-    epic: Math.max(0, 6 + roomFactor * 0.95 + flowFactor * 3),
-    heroic: roomNumber >= 4 ? Math.max(0, 1 + (roomFactor - 3) * 0.65 + flowFactor * 2.5) : 0,
-    mythic: roomNumber >= 8 ? Math.max(0, (roomFactor - 7) * 0.45 + flowFactor * 1.8) : 0,
-  };
-
-  const minIdx = RARITY_ORDER.indexOf(minRarity);
-  let total = 0;
-  for (let i = minIdx; i < RARITY_ORDER.length; i++) {
-    total += rawWeights[RARITY_ORDER[i]];
-  }
-  if (total <= 0) return minRarity;
-
-  let roll = Math.random() * total;
-  for (let i = minIdx; i < RARITY_ORDER.length; i++) {
-    const r = RARITY_ORDER[i];
-    roll -= rawWeights[r];
-    if (roll <= 0) return r;
-  }
-  return RARITY_ORDER[RARITY_ORDER.length - 1];
-}
+export {
+  getMasteryRankGain,
+  getRarityMultiplier,
+  MASTERY_PERKS,
+  PERK_META,
+  SCALABLE_PERKS,
+  SCALABLE_WEAPON_MODS,
+  STANDARD_PERKS,
+} from './balance';
 
 export interface RoomSpawnResult {
   enemies: Enemy[];
@@ -216,18 +57,10 @@ export interface RoomSpawnResult {
   roomName: string;
 }
 
-const PLAYER_SPAWN_X = 135;
-const PLAYER_SPAWN_Y = 395;
-const MIN_PLAYER_SPAWN_CLEARANCE = 95;
-
 const ALL_WEAPONS: WeaponId[] = ['railgun', 'shotgun', 'sawblade', 'arccoil'];
 
 function randRange(min: number, max: number): number {
   return min + Math.random() * (max - min);
-}
-
-function scaleEnemyHp(baseHp: number, hpMul: number): number {
-  return Math.max(1, Math.round(baseHp * hpMul));
 }
 
 function makeEnemy(
@@ -237,13 +70,10 @@ function makeEnemy(
   roomNumber: number,
   difficulty: DifficultyId = 'standard',
 ): Enemy {
-  const diff = DIFFICULTY_CONFIG[difficulty];
-  const lateBonus = Math.max(0, Math.floor((roomNumber - 15) / 4));
-  const tierScale = Math.floor((roomNumber - 1) / 5) + lateBonus;
-
   switch (kind) {
     case 'slime': {
-      const hp = scaleEnemyHp(3 + tierScale, diff.enemyHpMul);
+      const cfg = ENEMY_BALANCE.slime;
+      const hp = calcEnemyScaledHp('slime', roomNumber, difficulty);
       return {
         id: allocEntityId(),
         kind,
@@ -251,19 +81,20 @@ function makeEnemy(
         y,
         vx: 0,
         vy: 0,
-        radius: 10,
+        radius: cfg.radius,
         hp,
         maxHp: hp,
         hitFlash: 0,
         slammedTimer: 0,
         angle: 0,
-        stateTimer: randRange(0.4, 1.1),
-        canShoot: roomNumber >= 2,
-        fireTimer: randRange(1.6, 2.5),
+        stateTimer: randRange(cfg.initialStateTimerMin, cfg.initialStateTimerMax),
+        canShoot: roomNumber >= cfg.canShootMinRoom,
+        fireTimer: randRange(cfg.initialFireTimerMin, cfg.initialFireTimerMax),
       };
     }
     case 'spike_slime': {
-      const hp = scaleEnemyHp(4 + tierScale, diff.enemyHpMul);
+      const cfg = ENEMY_BALANCE.spike_slime;
+      const hp = calcEnemyScaledHp('spike_slime', roomNumber, difficulty);
       return {
         id: allocEntityId(),
         kind,
@@ -271,19 +102,20 @@ function makeEnemy(
         y,
         vx: 0,
         vy: 0,
-        radius: 11,
+        radius: cfg.radius,
         hp,
         maxHp: hp,
         hitFlash: 0,
         slammedTimer: 0,
         angle: 0,
-        stateTimer: randRange(1.0, 2.2),
+        stateTimer: randRange(cfg.initialStateTimerMin, cfg.initialStateTimerMax),
         spikeState: 'calm',
         spikePhaseParity: 0,
       };
     }
     case 'sniper': {
-      const hp = scaleEnemyHp(3 + Math.floor((roomNumber - 1) / 6) + Math.floor(lateBonus * 0.7), diff.enemyHpMul);
+      const cfg = ENEMY_BALANCE.sniper;
+      const hp = calcEnemyScaledHp('sniper', roomNumber, difficulty);
       return {
         id: allocEntityId(),
         kind,
@@ -291,21 +123,22 @@ function makeEnemy(
         y,
         vx: 0,
         vy: 0,
-        radius: 10,
+        radius: cfg.radius,
         hp,
         maxHp: hp,
         hitFlash: 0,
         slammedTimer: 0,
         angle: Math.PI / 2,
-        stateTimer: randRange(0.8, 1.6),
+        stateTimer: randRange(cfg.initialStateTimerMin, cfg.initialStateTimerMax),
         sniperState: 'cooldown',
-        isFanShot: roomNumber >= 4,
+        isFanShot: roomNumber >= cfg.fanShotMinRoom,
         burstRemaining: 0,
         burstCooldown: 0,
       };
     }
     case 'bomb_bot': {
-      const hp = scaleEnemyHp(3 + Math.floor((roomNumber - 1) / 7) + Math.floor(lateBonus * 0.6), diff.enemyHpMul);
+      const cfg = ENEMY_BALANCE.bomb_bot;
+      const hp = calcEnemyScaledHp('bomb_bot', roomNumber, difficulty);
       return {
         id: allocEntityId(),
         kind,
@@ -313,17 +146,18 @@ function makeEnemy(
         y,
         vx: 0,
         vy: 0,
-        radius: 10,
+        radius: cfg.radius,
         hp,
         maxHp: hp,
         hitFlash: 0,
         slammedTimer: 0,
         angle: 0,
-        stateTimer: randRange(0.9, 1.8),
+        stateTimer: randRange(cfg.initialStateTimerMin, cfg.initialStateTimerMax),
       };
     }
     case 'drone': {
-      const hp = scaleEnemyHp(3 + Math.floor((roomNumber - 1) / 6) + Math.floor(lateBonus * 0.7), diff.enemyHpMul);
+      const cfg = ENEMY_BALANCE.drone;
+      const hp = calcEnemyScaledHp('drone', roomNumber, difficulty);
       return {
         id: allocEntityId(),
         kind,
@@ -331,27 +165,19 @@ function makeEnemy(
         y,
         vx: 0,
         vy: 0,
-        radius: 10,
+        radius: cfg.radius,
         hp,
         maxHp: hp,
         hitFlash: 0,
         slammedTimer: 0,
         angle: Math.random() * Math.PI * 2,
-        stateTimer: randRange(0.9, 1.5),
-        fireTimer: randRange(1.2, 1.9),
+        stateTimer: randRange(cfg.initialStateTimerMin, cfg.initialStateTimerMax),
+        fireTimer: randRange(cfg.initialFireTimerMin, cfg.initialFireTimerMax),
       };
     }
     case 'boss': {
-      const bossTier = Math.max(1, Math.floor(roomNumber / 5));
-      const baseHp =
-        bossTier === 1
-          ? 16
-          : bossTier === 2
-            ? 32
-            : bossTier === 3
-              ? 44
-              : Math.round(16 + bossTier * 9 + Math.pow(bossTier, 1.5) * 3);
-      const hp = Math.max(10, Math.round(baseHp * diff.bossHpMul));
+      const bossTier = Math.max(1, Math.floor(roomNumber / BOSS_BALANCE.roomInterval));
+      const hp = calcBossScaledHp(bossTier, difficulty);
       return {
         id: allocEntityId(),
         kind,
@@ -359,13 +185,13 @@ function makeEnemy(
         y,
         vx: 0,
         vy: 0,
-        radius: 20,
+        radius: BOSS_BALANCE.radius,
         hp,
         maxHp: hp,
         hitFlash: 0,
         slammedTimer: 0,
         angle: Math.PI / 2,
-        stateTimer: bossTier === 1 ? 1.55 : Math.max(0.95, 1.45 - (bossTier - 2) * 0.08),
+        stateTimer: calcBossInitialIdleTimer(bossTier),
         bossPhase: 0,
         bossBurstCount: 0,
         bossPattern: 0,
@@ -378,13 +204,14 @@ function makeEnemy(
 }
 
 function makeHazard(kind: HazardKind, x: number, y: number): Hazard {
+  const cfg = HAZARD_BALANCE[kind];
   return {
     id: allocEntityId(),
     kind,
     x,
     y,
-    radius: kind === 'bumper' ? 11 : 10,
-    hp: kind === 'barrel' ? 1 : 999,
+    radius: cfg.radius,
+    hp: cfg.hp,
     pulseTimer: 0,
     triggered: false,
   };
@@ -412,8 +239,11 @@ function findSafeSpawnPos(
     const cx = randRange(minX, maxX);
     const cy = randRange(minY, maxY);
 
-    const playerDist = Math.hypot(cx - PLAYER_SPAWN_X, cy - PLAYER_SPAWN_Y);
-    if (playerDist < MIN_PLAYER_SPAWN_CLEARANCE) {
+    const playerDist = Math.hypot(
+      cx - ROOM_BALANCE.playerSpawnX,
+      cy - ROOM_BALANCE.playerSpawnY,
+    );
+    if (playerDist < ROOM_BALANCE.minPlayerSpawnClearance) {
       continue;
     }
 
@@ -421,7 +251,7 @@ function findSafeSpawnPos(
     let valid = true;
     for (const occ of occupied) {
       const dist = Math.hypot(cx - occ.x, cy - occ.y);
-      const required = radius + occ.r + 14;
+      const required = radius + occ.r + ROOM_BALANCE.safeSpawnMinSeparationPad;
       const clearance = dist - required;
       if (clearance < minClearance) {
         minClearance = clearance;
@@ -451,22 +281,7 @@ function pickEnemyKind(
   bombCount: number,
   droneCount: number,
 ): EnemyKind {
-  const maxSpecial = roomNumber >= 15 ? 3 : 2;
-  const pool: EnemyKind[] = roomNumber >= 16 ? ['slime'] : ['slime', 'slime'];
-  if (roomNumber >= 2) {
-    pool.push('spike_slime', 'spike_slime');
-  }
-  if (roomNumber >= 3 && sniperCount < maxSpecial) {
-    pool.push('sniper');
-    if (roomNumber >= 18) pool.push('sniper');
-  }
-  if (roomNumber >= 3 && droneCount < maxSpecial) {
-    pool.push('drone');
-    if (roomNumber >= 18) pool.push('drone');
-  }
-  if (roomNumber >= 4 && bombCount < maxSpecial) {
-    pool.push('bomb_bot');
-  }
+  const pool = getEnemyKindPool(roomNumber, sniperCount, bombCount, droneCount);
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
@@ -503,8 +318,8 @@ export function generateRoom(
     };
   }
 
-  if (roomNumber % 5 === 0) {
-    const bossTier = Math.max(1, Math.floor(roomNumber / 5));
+  if (roomNumber % BOSS_BALANCE.roomInterval === 0) {
+    const bossTier = Math.max(1, Math.floor(roomNumber / BOSS_BALANCE.roomInterval));
     const boss = makeEnemy('boss', 135, 130, roomNumber, difficulty);
     enemies.push(boss);
     occupied.push({ x: boss.x, y: boss.y, r: boss.radius });
@@ -518,26 +333,14 @@ export function generateRoom(
     );
 
     // Tier 2+ bosses bring tactical escorts instead of helpful barrels
-    if (bossTier >= 2) {
-      const escorts: EnemyKind[] =
-        bossTier === 2
-          ? ['drone']
-          : bossTier === 3
-            ? ['drone', 'slime']
-            : bossTier === 4
-              ? ['sniper', 'spike_slime']
-              : bossTier === 5
-                ? ['sniper', 'drone', 'bomb_bot']
-                : ['sniper', 'drone', 'spike_slime', 'bomb_bot'];
-
-      for (const escortKind of escorts) {
-        const minY = escortKind === 'sniper' ? 74 : 95;
-        const maxY = escortKind === 'sniper' ? 170 : 250;
-        const pos = findSafeSpawnPos(occupied, 11, 40, 230, minY, maxY);
-        const escort = makeEnemy(escortKind, pos.x, pos.y, roomNumber, difficulty);
-        enemies.push(escort);
-        occupied.push({ x: escort.x, y: escort.y, r: escort.radius });
-      }
+    const escorts = getBossEscortKinds(bossTier);
+    for (const escortKind of escorts) {
+      const minY = escortKind === 'sniper' ? 74 : 95;
+      const maxY = escortKind === 'sniper' ? 170 : 250;
+      const pos = findSafeSpawnPos(occupied, 11, 40, 230, minY, maxY);
+      const escort = makeEnemy(escortKind, pos.x, pos.y, roomNumber, difficulty);
+      enemies.push(escort);
+      occupied.push({ x: escort.x, y: escort.y, r: escort.radius });
     }
 
     return {
@@ -548,10 +351,7 @@ export function generateRoom(
     };
   }
 
-  const enemyCount =
-    roomNumber < 15
-      ? Math.min(8, 3 + Math.floor(roomNumber * 0.6))
-      : Math.min(11, 8 + Math.floor((roomNumber - 14) / 5));
+  const enemyCount = calcRoomEnemyCount(roomNumber);
 
   let sniperCount = 0;
   let bombCount = 0;
@@ -589,8 +389,11 @@ export function generateRoom(
     occupied.push({ x: enemy.x, y: enemy.y, r: enemy.radius });
   }
 
-  const barrelCount = 1 + (roomNumber >= 6 && Math.random() < 0.45 ? 1 : 0);
-  const bumperCount = 1 + (Math.random() < 0.55 ? 1 : 0);
+  const barrelCount =
+    ROOM_BALANCE.barrelBaseCount +
+    (roomNumber >= ROOM_BALANCE.barrelExtraMinRoom && Math.random() < ROOM_BALANCE.barrelExtraChance ? 1 : 0);
+  const bumperCount =
+    ROOM_BALANCE.bumperBaseCount + (Math.random() < ROOM_BALANCE.bumperExtraChance ? 1 : 0);
 
   for (let i = 0; i < barrelCount; i++) {
     const pos = findSafeSpawnPos(occupied, 10, 42, 228, 95, 285);
@@ -641,17 +444,7 @@ function formatModDescription(modId: WeaponModId, rarity: RarityId): string {
 function formatPerkDescription(perkId: PerkId, rarity: RarityId): string {
   const meta = PERK_META[perkId];
   if (MASTERY_PERKS.includes(perkId)) {
-    const gain = getMasteryRankGain(rarity);
-    if (perkId === 'kinetic_mastery') {
-      return `Repeatable: +${(gain * 0.5).toFixed(1)} Ram & Wall Slam damage (+${gain} stack).`;
-    }
-    if (perkId === 'ordnance_caliber') {
-      return `Repeatable: +${(gain * 0.5).toFixed(1)} primary weapon damage (+${gain} stack).`;
-    }
-    if (perkId === 'velocity_tuning') {
-      return `Repeatable: +${gain * 3}% launch speed & +${(gain * 0.15).toFixed(2)}x Flow cap.`;
-    }
-    return `Repeatable: +${gain * 8}% score from kills & clears.`;
+    return formatMasteryPerkDescription(perkId, rarity);
   }
   if (!SCALABLE_PERKS.has(perkId) || rarity === 'common') {
     return meta.description;
@@ -727,7 +520,11 @@ export function generateWeaponTransferOptions(
     const currentRank = player.weaponMods?.[modId] ?? 0;
     if (currentRank < COMBAT.MAX_WEAPON_MOD_RANK) {
       const rarity = SCALABLE_WEAPON_MODS.has(modId)
-        ? rollDraftRarity(10, 1.5, 'rare')
+        ? rollDraftRarity(
+            DRAFT_BALANCE.weaponTransferRollRoom,
+            DRAFT_BALANCE.weaponTransferRollFlow,
+            DRAFT_BALANCE.weaponTransferMinRarity,
+          )
         : 'common';
       options.push(makeWeaponModOption(modId, currentRank, rarity));
     }
@@ -807,7 +604,9 @@ export function generateDraftOptions(
     // Prefer new perks early; blend in rarity upgrades & mastery past Rm 14 or when perks thin out
     const wantRarityUpgrade =
       shuffledUpgradePerks.length > 0 &&
-      (shuffledPerks.length === 0 || (roomNumber >= 10 && Math.random() < 0.35));
+      (shuffledPerks.length === 0 ||
+        (roomNumber >= DRAFT_BALANCE.rarityUpgradeMinRoom &&
+          Math.random() < DRAFT_BALANCE.rarityUpgradeChance));
 
     if (wantRarityUpgrade) {
       for (const perkId of shuffledUpgradePerks) {
@@ -882,7 +681,7 @@ export function generateDraftOptions(
     const opt = makeWeaponModOption(pickedMod, player.weaponMods?.[pickedMod] ?? 0, rarity);
     options.push(opt);
     usedIds.add(opt.id);
-  } else if (rarityUpgradeMods.length > 0 && Math.random() < 0.65) {
+  } else if (rarityUpgradeMods.length > 0 && Math.random() < DRAFT_BALANCE.modRarityUpgradeChance) {
     const pickedMod = shuffled(rarityUpgradeMods)[0];
     const curRarity = player.weaponModRarities?.[pickedMod] ?? 'common';
     const nextRarity = getNextRarity(curRarity) ?? 'mythic';
@@ -899,13 +698,19 @@ export function generateDraftOptions(
     tryAddMastery();
   }
 
-  // Slot B: Weapon Swap (~32% chance early/mid, lower late so mastery/upgrades shine) or Perk/Mastery
-  const weaponSwapChance = roomNumber >= 20 ? 0.2 : 0.35;
+  // Slot B: Weapon Swap (~35% chance early/mid, lower late so mastery/upgrades shine) or Perk/Mastery
+  const weaponSwapChance =
+    roomNumber >= DRAFT_BALANCE.weaponSwapLateRoom
+      ? DRAFT_BALANCE.weaponSwapChanceLate
+      : DRAFT_BALANCE.weaponSwapChanceEarly;
   if (otherWeapons.length > 0 && Math.random() < weaponSwapChance) {
     const opt = makeWeaponSwapOption(otherWeapons[0], budget);
     options.push(opt);
     usedIds.add(opt.id);
-  } else if (roomNumber >= 20 && Math.random() < 0.45) {
+  } else if (
+    roomNumber >= DRAFT_BALANCE.slotBMasteryLateRoom &&
+    Math.random() < DRAFT_BALANCE.slotBMasteryLateChance
+  ) {
     if (!tryAddMastery()) tryAddPerkOrUpgrade();
   } else if (!tryAddPerkOrUpgrade()) {
     tryAddMastery();
@@ -913,7 +718,9 @@ export function generateDraftOptions(
 
   // Slot C: Guarantee a distinct Perk, Rarity Upgrade, or Mastery card (never 3 weapon swaps!)
   while (options.length < 3) {
-    const preferMasteryLate = roomNumber >= 22 && Math.random() < 0.5;
+    const preferMasteryLate =
+      roomNumber >= DRAFT_BALANCE.slotCMasteryLateRoom &&
+      Math.random() < DRAFT_BALANCE.slotCMasteryLateChance;
     if (preferMasteryLate) {
       if (tryAddMastery()) continue;
       if (tryAddPerkOrUpgrade()) continue;

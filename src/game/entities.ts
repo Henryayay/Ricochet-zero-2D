@@ -1,4 +1,4 @@
-import { DIFFICULTY_ORDER, RARITY_ORDER } from './constants';
+import type { DIFFICULTY_ORDER, RARITY_ORDER } from './balance';
 
 export type WeaponId = 'railgun' | 'shotgun' | 'sawblade' | 'arccoil';
 

@@ -1,4 +1,5 @@
-import { ARENA, COMBAT, PHYSICS } from './constants';
+import { COMBAT, PHYSICS } from './balance';
+import { ARENA } from './constants';
 import type { Enemy, Vec2 } from './entities';
 
 export function clamp(v: number, min: number, max: number): number {

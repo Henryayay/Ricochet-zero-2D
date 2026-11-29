@@ -1,13 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AudioEngine } from '../audio.ts';
 import {
-  ARENA,
-  COLORS,
   COMBAT,
   CONTROLS,
   OVERHEAT,
   PERK_MAX_RANKS,
   PHYSICS,
+} from '../balance.ts';
+import {
+  ARENA,
+  COLORS,
   TRANSITION,
 } from '../constants.ts';
 import type { DraftOption, Enemy, PerkId } from '../entities.ts';
