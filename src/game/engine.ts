@@ -14,6 +14,7 @@ import {
   calcMaxFocusDuration,
   calcMaxLaunchSpeed,
   calcOverheatDelaySec,
+  calcOverheatTimings,
   calcScoreMultiplier,
   calcWallRestitution,
   COMBAT,
@@ -137,6 +138,7 @@ export class GameEngine {
   roomNumber = 1;
   roomName = '';
   isBossRoom = false;
+  initialRoomEnemyCount = 0;
   score = 0;
   bestScore = 0;
   bestRoom = 1;
@@ -206,6 +208,9 @@ export class GameEngine {
   private wasArmoredOnPointerDown = false;
   private slowMoActive = false;
   private focusRemainingSec: number = CONTROLS.AIM_MAX_DURATION_SEC;
+  private focusRegenLockoutSec = 0;
+  private focusDeniedTimer = 0;
+  private focusDeniedThisPress = false;
 
   constructor(callbacks: EngineCallbacks = {}) {
     this.callbacks = callbacks;
@@ -503,6 +508,7 @@ export class GameEngine {
     this.enemies = spawned.enemies;
     this.hazards = spawned.hazards;
     this.isBossRoom = false;
+    this.initialRoomEnemyCount = this.enemies.length;
     this.roomName = spawned.roomName;
     this.projectiles = [];
     this.sawblades = [];
@@ -541,6 +547,10 @@ export class GameEngine {
     this.player.hp = this.player.maxHp;
     this.player.shield = this.player.maxShield;
     this.player.iframes = 0;
+    this.focusRemainingSec = this.getMaxFocusDuration();
+    this.focusRegenLockoutSec = 0;
+    this.focusDeniedTimer = 0;
+    this.focusDeniedThisPress = false;
 
     this.audio.setMusicTrack(1, false);
     this.updateMusicIntensity();
@@ -671,6 +681,7 @@ export class GameEngine {
     this.enemies = spawned.enemies;
     this.hazards = spawned.hazards;
     this.isBossRoom = spawned.isBossRoom;
+    this.initialRoomEnemyCount = this.enemies.length;
     this.roomName = spawned.roomName;
     this.projectiles = [];
     this.sawblades = [];
@@ -693,6 +704,10 @@ export class GameEngine {
     this.player.chargeTier = 0;
     this.player.trail = [];
     this.player.shield = this.player.maxShield;
+    this.focusRemainingSec = this.getMaxFocusDuration();
+    this.focusRegenLockoutSec = 0;
+    this.focusDeniedTimer = 0;
+    this.focusDeniedThisPress = false;
     this.audio.setMusicTrack(roomNum, this.isBossRoom);
     this.updateMusicIntensity();
 
@@ -847,6 +862,20 @@ export class GameEngine {
     return calcOverheatDelaySec(this.getPerkPower('overheat_vent'));
   }
 
+  private getOverheatTimings(): {
+    warningStartSec: number;
+    overheatStartSec: number;
+    disabled: boolean;
+  } {
+    const base = calcOverheatTimings(this.initialRoomEnemyCount, this.isBossRoom);
+    const delay = this.getOverheatDelaySec();
+    return {
+      warningStartSec: base.warningStartSec + delay,
+      overheatStartSec: base.overheatStartSec + delay,
+      disabled: base.disabled,
+    };
+  }
+
   private getMaxFlowMultiplier(): number {
     return calcMaxFlowMultiplier(
       this.player.perks.flow_surge,
@@ -861,6 +890,49 @@ export class GameEngine {
       this.getPerkPower('longer_focus'),
       this.settings.difficulty,
     );
+  }
+
+  private refundFocusEnergy(amountSec: number): void {
+    if (amountSec <= 0) return;
+    this.focusRemainingSec = Math.min(
+      this.getMaxFocusDuration(),
+      this.focusRemainingSec + amountSec,
+    );
+  }
+
+  private tryEnterSlowMoFocus(): boolean {
+    if (this.slowMoActive) return true;
+    if (this.focusRemainingSec >= CONTROLS.FOCUS_MIN_ENTER_SEC) {
+      this.focusRemainingSec = Math.max(
+        0,
+        this.focusRemainingSec - CONTROLS.FOCUS_ACTIVATION_COST_SEC,
+      );
+      this.slowMoActive = true;
+      this.focusRegenLockoutSec = 0;
+      this.audio.playSlowMoEnter();
+      if (
+        this.tutorialActive &&
+        this.tutorialStageIndex === 2 &&
+        this.projectiles.some((pr) => !pr.fromPlayer)
+      ) {
+        this.tutorialSlowMoDuringBullets = true;
+      }
+      return true;
+    }
+
+    if (!this.focusDeniedThisPress) {
+      this.focusDeniedThisPress = true;
+      this.focusDeniedTimer = 0.35;
+      this.audio.playFocusEmpty();
+      this.addFloatingText(
+        this.player.x,
+        Math.max(ARENA.top + 14, this.player.y - 18),
+        'LOW FOCUS',
+        COLORS.textDim,
+        0.8,
+      );
+    }
+    return false;
   }
 
   private getMaxLaunchSpeed(): number {
@@ -885,6 +957,7 @@ export class GameEngine {
     this.pointerDownTimeMs = nowMs;
     this.pointerHoldMs = 0;
     this.isSlingshotDragging = false;
+    this.focusDeniedThisPress = false;
     this.wasArmoredOnPointerDown = this.player.armored;
     if (this.tutorialActive && this.tutorialBriefVisible) {
       this.tutorialBriefVisible = false;
@@ -904,18 +977,7 @@ export class GameEngine {
 
     if (!this.isSlingshotDragging && dist > CONTROLS.DRAG_THRESHOLD_PX) {
       this.isSlingshotDragging = true;
-      if (!this.slowMoActive) {
-        this.focusRemainingSec = this.getMaxFocusDuration();
-        this.slowMoActive = true;
-        this.audio.playSlowMoEnter();
-      }
-      if (
-        this.tutorialActive &&
-        this.tutorialStageIndex === 2 &&
-        this.projectiles.some((pr) => !pr.fromPlayer)
-      ) {
-        this.tutorialSlowMoDuringBullets = true;
-      }
+      this.tryEnterSlowMoFocus();
     }
   }
 
@@ -990,7 +1052,8 @@ export class GameEngine {
     this.isSlingshotDragging = false;
     this.wasArmoredOnPointerDown = false;
     this.slowMoActive = false;
-    this.focusRemainingSec = this.getMaxFocusDuration();
+    this.focusDeniedThisPress = false;
+    this.focusRegenLockoutSec = CONTROLS.FOCUS_REGEN_DELAY_SEC;
   }
 
   private executeBrakeAndFire(): void {
@@ -1117,8 +1180,8 @@ export class GameEngine {
       rings: this.rings,
       particles: this.particles,
       bonusDamage,
-      onDamageEnemy: (enemy, dmg, kx, ky, sx, sy) => {
-        this.damageEnemy(enemy, dmg, kx, ky, sx, sy, preFireTier >= 1);
+      onDamageEnemy: (enemy, dmg, kx, ky, sx, sy, shieldPierceRatio) => {
+        this.damageEnemy(enemy, dmg, kx, ky, sx, sy, preFireTier >= 1, false, shieldPierceRatio);
         if (
           this.tutorialActive &&
           this.tutorialStageIndex === 1 &&
@@ -1142,6 +1205,9 @@ export class GameEngine {
 
   update(rawDt: number): void {
     this.timeElapsed += rawDt;
+    if (this.focusDeniedTimer > 0) {
+      this.focusDeniedTimer = Math.max(0, this.focusDeniedTimer - rawDt);
+    }
 
     if (this.shakeTimer > 0) {
       this.shakeTimer = Math.max(0, this.shakeTimer - rawDt);
@@ -1177,20 +1243,11 @@ export class GameEngine {
     if (this.activePointerId !== null && !this.isSlingshotDragging && !this.slowMoActive) {
       this.pointerHoldMs += rawDt * 1000;
       if (this.pointerHoldMs >= CONTROLS.HOLD_SLOWMO_DELAY_MS) {
-        this.focusRemainingSec = this.getMaxFocusDuration();
-        this.slowMoActive = true;
-        this.audio.playSlowMoEnter();
-        if (
-          this.tutorialActive &&
-          this.tutorialStageIndex === 2 &&
-          this.projectiles.some((pr) => !pr.fromPlayer)
-        ) {
-          this.tutorialSlowMoDuringBullets = true;
-        }
+        this.tryEnterSlowMoFocus();
       }
     }
 
-    // Focus Ring countdown happens in real-time
+    // Focus Ring countdown happens in real-time; passive regen when not aiming after lockout
     if (this.slowMoActive) {
       if (
         this.tutorialActive &&
@@ -1204,6 +1261,16 @@ export class GameEngine {
         this.focusRemainingSec = 0;
         this.slowMoActive = false;
         this.audio.playSlowMoExit();
+      }
+    } else if (this.activePointerId === null && !this.isSlingshotDragging) {
+      if (this.focusRegenLockoutSec > 0) {
+        const afterLockout = Math.max(0, rawDt - this.focusRegenLockoutSec);
+        this.focusRegenLockoutSec = Math.max(0, this.focusRegenLockoutSec - rawDt);
+        if (this.focusRegenLockoutSec <= 0 && afterLockout > 0) {
+          this.refundFocusEnergy(afterLockout * CONTROLS.FOCUS_PASSIVE_REGEN_PER_SEC);
+        }
+      } else {
+        this.refundFocusEnergy(rawDt * CONTROLS.FOCUS_PASSIVE_REGEN_PER_SEC);
       }
     }
 
@@ -1344,9 +1411,10 @@ export class GameEngine {
 
   private checkOverheatWarning(): void {
     if (this.tutorialActive) return;
-    const delay = this.getOverheatDelaySec();
-    const warnStart = OVERHEAT.WARNING_START_SEC + delay;
-    const overheatStart = OVERHEAT.OVERHEAT_START_SEC + delay;
+    const oh = this.getOverheatTimings();
+    if (oh.disabled) return;
+    const warnStart = oh.warningStartSec;
+    const overheatStart = oh.overheatStartSec;
 
     if (this.roomTimer >= warnStart && this.roomTimer < overheatStart) {
       const sec = Math.ceil(overheatStart - this.roomTimer);
@@ -1416,9 +1484,14 @@ export class GameEngine {
         p.aimDirX = p.vx / postSpeed;
         p.aimDirY = p.vy / postSpeed;
       }
+      const oh = this.getOverheatTimings();
       const overheated =
         !this.tutorialActive &&
-        this.roomTimer >= OVERHEAT.OVERHEAT_START_SEC + this.getOverheatDelaySec();
+        !oh.disabled &&
+        this.roomTimer >= oh.overheatStartSec;
+      if (!overheated) {
+        this.refundFocusEnergy(CONTROLS.FOCUS_REFUND_BOUNCE_SEC);
+      }
       if (overheated) {
         this.audio.playBounce(p.chargeTier, true);
         this.spawnSparks(p.x, p.y, wallRes.normalX, wallRes.normalY, COLORS.wallOverheat, 8, 60, 140);
@@ -1487,7 +1560,11 @@ export class GameEngine {
             const dir = normalize(s.vx, s.vy);
             const isBankOrCharged = (s.bouncesDone ?? 0) > 0 || Boolean(s.fromCharge);
             const kb = WEAPON_BALANCE.sawblade.knockback;
-            this.damageEnemy(e, s.damage, dir.x * kb, dir.y * kb, s.x, s.y, isBankOrCharged);
+            const bonus = s.bonusDamage ?? 0;
+            if (bonus > 0) {
+              s.bonusDamage = 0;
+            }
+            this.damageEnemy(e, s.damage + bonus, dir.x * kb, dir.y * kb, s.x, s.y, isBankOrCharged);
           }
         }
       }
@@ -2026,6 +2103,9 @@ export class GameEngine {
               p.y,
               p.chargeTier >= 1,
             );
+            if (e.hp > 0) {
+              this.refundFocusEnergy(CONTROLS.FOCUS_REFUND_RAM_OR_KILL_SEC);
+            }
             if (this.tutorialActive && this.tutorialStageIndex === 0 && e.hp <= 0) {
               this.tutorialRamKillCount++;
             }
@@ -2293,6 +2373,7 @@ export class GameEngine {
     sourceY: number,
     isBankOrCharged: boolean,
     ignoreShield = false,
+    shieldPierceRatio = 0,
   ): void {
     if (enemy.hp <= 0) return;
 
@@ -2303,14 +2384,25 @@ export class GameEngine {
       return;
     }
 
-    if (!ignoreShield && enemy.kind === 'boss' && isBossFrontShieldHit(enemy, sourceX, sourceY)) {
-      this.deflectOffBossShield(sourceX, sourceY);
-      return;
+    const hitFrontShield =
+      !ignoreShield && enemy.kind === 'boss' && isBossFrontShieldHit(enemy, sourceX, sourceY);
+    if (hitFrontShield) {
+      if (shieldPierceRatio > 0) {
+        this.triggerShieldCrackFeedback(sourceX, sourceY);
+        dmg = dmg * shieldPierceRatio;
+      } else {
+        this.deflectOffBossShield(sourceX, sourceY);
+        return;
+      }
     }
 
     const isWeakspotCrit =
-      enemy.kind === 'boss' && !ignoreShield && dmg >= COMBAT.BOSS_WEAKSPOT_MIN_DAMAGE;
+      enemy.kind === 'boss' &&
+      !ignoreShield &&
+      !hitFrontShield &&
+      dmg >= COMBAT.BOSS_WEAKSPOT_MIN_DAMAGE;
     const totalDmg = dmg + (isWeakspotCrit ? COMBAT.BOSS_WEAKSPOT_CRIT_BONUS : 0);
+    const displayDmg = Number(totalDmg.toFixed(1));
     enemy.hp -= totalDmg;
     enemy.hitFlash = 0.12;
     enemy.vx += kx;
@@ -2319,7 +2411,7 @@ export class GameEngine {
     this.addFloatingText(
       enemy.x,
       enemy.y - enemy.radius - 2,
-      isWeakspotCrit ? `CRIT -${totalDmg}!` : `-${totalDmg}`,
+      isWeakspotCrit ? `CRIT -${displayDmg}!` : `-${displayDmg}`,
       isWeakspotCrit ? COLORS.bossCore : COLORS.textWhite,
       isWeakspotCrit ? 1.05 : 0.9,
     );
@@ -2351,7 +2443,23 @@ export class GameEngine {
     this.addFloatingText(x, y - 10, 'DEFLECT!', COLORS.bossShield, 0.85);
   }
 
+  private triggerShieldCrackFeedback(x: number, y: number): void {
+    this.audio.playShieldCrack();
+    this.spawnSparks(x, y, 0, 1, COLORS.charge3, 10, 60, 150, Math.PI * 1.4);
+    this.rings.push({
+      x,
+      y,
+      radius: 4,
+      maxRadius: 22,
+      color: COLORS.bossShield,
+      life: 0.16,
+      maxLife: 0.16,
+    });
+    this.addFloatingText(x, y - 12, 'SHIELD CRACK!', COLORS.charge3, 0.9);
+  }
+
   private onEnemyKilled(enemy: Enemy, isBankOrCharged: boolean): void {
+    this.refundFocusEnergy(CONTROLS.FOCUS_REFUND_RAM_OR_KILL_SEC);
     this.multiKillTimer = FLOW.MULTIKILL_WINDOW_SEC;
     this.multiKillCount += 1;
     this.audio.playKill(this.multiKillCount);
@@ -2541,6 +2649,8 @@ export class GameEngine {
       this.projectiles = [];
       this.sawblades = [];
       this.clearPointerState(true);
+      this.focusRemainingSec = this.getMaxFocusDuration();
+      this.focusRegenLockoutSec = 0;
       this.audio.playRoomClear();
       this.transitionTimer = 0;
       this.setPhase('transition');
@@ -2618,14 +2728,19 @@ export class GameEngine {
   // ---- Rendering Snapshot ----
 
   private buildAimRenderState(): AimRenderState {
+    const maxFocus = this.getMaxFocusDuration();
+    const focusRemainingRatio = clamp(this.focusRemainingSec / maxFocus, 0, 1);
+    const focusDenied = this.focusDeniedTimer > 0;
+
     if ((!this.isSlingshotDragging && !this.slowMoActive) || this.phase !== 'playing') {
       return {
         active: false,
         pullX: 0,
         pullY: 0,
         pullRatio: 0,
-        focusRemainingRatio: 1,
+        focusRemainingRatio,
         slowMoActive: false,
+        focusDenied,
         previewPoints: [],
       };
     }
@@ -2653,14 +2768,14 @@ export class GameEngine {
           )
         : [];
 
-    const maxFocus = this.getMaxFocusDuration();
     return {
       active: pullDist >= CONTROLS.DRAG_THRESHOLD_PX || this.slowMoActive,
       pullX: -dir.x * Math.min(pullDist, maxPull) * 0.45,
       pullY: -dir.y * Math.min(pullDist, maxPull) * 0.45,
       pullRatio,
-      focusRemainingRatio: clamp(this.focusRemainingSec / maxFocus, 0, 1),
+      focusRemainingRatio,
       slowMoActive: this.slowMoActive,
+      focusDenied,
       previewPoints,
     };
   }
@@ -2681,6 +2796,8 @@ export class GameEngine {
       particles: this.particles,
       floatingTexts: this.floatingTexts,
       roomNumber: this.roomNumber,
+      isBossRoom: this.isBossRoom,
+      initialRoomEnemyCount: this.initialRoomEnemyCount,
       score: this.score,
       flowMultiplier: this.flowMultiplier,
       roomTimer: this.roomTimer,

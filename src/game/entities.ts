@@ -177,6 +177,7 @@ export interface Sawblade {
   vy: number;
   radius: number;
   damage: number;
+  bonusDamage?: number;
   bouncesLeft: number;
   bouncesDone?: number;
   fromCharge?: boolean;

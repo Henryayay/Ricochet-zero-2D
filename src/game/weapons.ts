@@ -1,4 +1,5 @@
 import {
+  BOSS_BALANCE,
   calcOrdnanceBonus,
   COMBAT,
   RARITY_META,
@@ -85,6 +86,7 @@ export interface WeaponFireContext {
     ky: number,
     sourceX: number,
     sourceY: number,
+    shieldPierceRatio?: number,
   ) => void;
   onHitHazard: (hazard: Hazard, sourceX: number, sourceY: number) => void;
   onHitstop: (sec: number) => void;
@@ -201,11 +203,13 @@ function fireRailgun(
   const beamOffsets = getSpreadOffsetsDeg(beamsRank, rail.spreadDegPerRank, rail.spreadDegPerRank);
   const width = rail.baseWidth + tier * rail.widthPerTier + widthPotency * rail.widthPerPotency;
   const bonus = Math.max(0, ctx.bonusDamage ?? 0);
+  const shieldPierceRatio =
+    tier >= COMBAT.MAX_CHARGE_TIER ? BOSS_BALANCE.railgunMaxChargeShieldPierceRatio : 0;
   const dmg =
     rail.baseDamage +
     tier * rail.damagePerTier +
     Math.round(widthPotency) +
-    getOrdnanceBonus(player) +
+    getOrdnanceBonus(player) * rail.procCoeff +
     bonus;
   const repeatHitDmg = Math.max(1, Math.floor(dmg * rail.repeatHitDamageRatio));
   const hitstop =
@@ -275,8 +279,15 @@ function fireRailgun(
             segDir.y * kbSpeed,
             segStart.x,
             segStart.y,
+            shieldPierceRatio,
           );
-          if (!(enemy.kind === 'boss' && isBossFrontShieldHit(enemy, segStart.x, segStart.y))) {
+          if (
+            !(
+              enemy.kind === 'boss' &&
+              isBossFrontShieldHit(enemy, segStart.x, segStart.y) &&
+              shieldPierceRatio <= 0
+            )
+          ) {
             hitEnemies.add(enemy.id);
           }
           spawnSparks(ctx.particles, enemy.x, enemy.y, segDir.x, segDir.y, color, 6, 60, 170, 1.8);
@@ -342,12 +353,12 @@ function fireShotgun(
   const totalSpread = ((shot.baseSpreadDeg - pelletsRank * shot.spreadTightenDegPerRank) * Math.PI) / 180;
   const baseAngle = Math.atan2(dy, dx);
   const ordnanceBonus = getOrdnanceBonus(player);
-  const bonus = Math.max(0, ctx.bonusDamage ?? 0) + (ordnanceBonus - Math.floor(ordnanceBonus * 0.5));
+  const bonus = Math.max(0, ctx.bonusDamage ?? 0);
   const dmg =
     shot.baseDamage +
     (tier >= shot.tier2MinTier ? shot.tier2BonusDamage : 0) +
-    Math.round(caliberPotency) +
-    Math.floor(ordnanceBonus * 0.5);
+    caliberPotency * shot.caliberBonusPerPellet +
+    ordnanceBonus * shot.procCoeff;
   const centerPelletIdx = Math.floor(pelletCount / 2);
   const knockback = shot.baseKnockback + tier * shot.knockbackPerTier + caliberPotency * shot.knockbackPerPotency;
   const speed = shot.pelletSpeed;
@@ -450,7 +461,11 @@ function fireSawblade(
   const speed = (saw.baseSpeed + tier * saw.speedPerTier) * (1 + bounceRank * saw.speedBonusPerBounceRank);
   const bouncesLeft = saw.baseBounces + tier + bounceRank;
   const bonus = Math.max(0, ctx.bonusDamage ?? 0);
-  const baseDamage = saw.baseDamage + tier * saw.damagePerTier + Math.round(sizePotency) + getOrdnanceBonus(player);
+  const baseDamage =
+    saw.baseDamage +
+    tier * saw.damagePerTier +
+    Math.round(sizePotency) +
+    getOrdnanceBonus(player) * saw.procCoeff;
   const radius =
     saw.baseRadius +
     (tier >= saw.tier2MinTier ? saw.tier2BonusRadius : 0) +
@@ -478,7 +493,8 @@ function fireSawblade(
       vx: bladeDir.x * speed,
       vy: bladeDir.y * speed,
       radius,
-      damage: baseDamage + (i === 0 ? bonus : 0),
+      damage: baseDamage,
+      bonusDamage: i === 0 ? bonus : 0,
       bouncesLeft,
       bouncesDone: 0,
       fromCharge: tier >= 1,
@@ -583,7 +599,7 @@ function fireArcCoil(
     arcCfg.baseChainDamage +
     tier * arcCfg.damagePerTier +
     Math.round(overloadPotency) +
-    Math.floor(ordnanceBonus * 0.5);
+    ordnanceBonus * arcCfg.procCoeff;
   const forkCount = 1 + forkRank;
   const color = COLORS.playerBullet;
 
@@ -696,6 +712,11 @@ function fireArcCoil(
       anchorX = bestEnemy.x;
       anchorY = bestEnemy.y;
 
+      const primaryShieldBleed =
+        isPrimary && tier >= COMBAT.MAX_CHARGE_TIER
+          ? BOSS_BALANCE.arccoilMaxChargeShieldBleedRatio
+          : 0;
+
       ctx.onDamageEnemy(
         bestEnemy,
         dmg,
@@ -703,6 +724,7 @@ function fireArcCoil(
         pushDir.y * kb,
         prevX,
         prevY,
+        primaryShieldBleed,
       );
       spawnSparks(
         ctx.particles,

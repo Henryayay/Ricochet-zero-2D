@@ -1,4 +1,4 @@
-import { COMBAT, OVERHEAT } from './balance.ts';
+import { calcOverheatTimings, COMBAT, OVERHEAT } from './balance.ts';
 import {
   ARENA,
   CANVAS_HEIGHT,
@@ -28,6 +28,7 @@ export interface AimRenderState {
   pullRatio: number;
   focusRemainingRatio: number;
   slowMoActive: boolean;
+  focusDenied?: boolean;
   previewPoints: Vec2[];
 }
 
@@ -44,6 +45,8 @@ export interface RenderState {
   particles: Particle[];
   floatingTexts: FloatingText[];
   roomNumber: number;
+  isBossRoom?: boolean;
+  initialRoomEnemyCount?: number;
   score: number;
   flowMultiplier: number;
   roomTimer: number;
@@ -749,8 +752,15 @@ export class GameRenderer {
   }
 
   private getEffectiveOverheatTimer(state: RenderState): number {
-    if (state.tutorial?.active) return 0;
-    return state.roomTimer - (state.overheatDelaySec ?? 0);
+    if (state.tutorial?.active || state.isBossRoom) return 0;
+    const delay = state.overheatDelaySec ?? 0;
+    if (state.initialRoomEnemyCount === undefined) {
+      return state.roomTimer - delay;
+    }
+    const timings = calcOverheatTimings(state.initialRoomEnemyCount, false);
+    if (timings.disabled) return 0;
+    const effectiveOverheatStart = timings.overheatStartSec + delay;
+    return state.roomTimer - (effectiveOverheatStart - OVERHEAT.OVERHEAT_START_SEC);
   }
 
   private drawDungeonWalls(
@@ -1666,8 +1676,12 @@ export class GameRenderer {
 
     // 1. Shrinking radial Focus Ring centered around player
     const focus = clamp(aim.focusRemainingRatio, 0, 1);
-    const focusColor =
-      focus > 0.5
+    const lowFocusWarning = !aim.slowMoActive && Boolean(aim.focusDenied);
+    const focusColor = lowFocusWarning
+      ? Math.sin(time * 28) > 0
+        ? COLORS.wallOverheat
+        : COLORS.textDim
+      : focus > 0.5
         ? COLORS.textCyan
         : focus > 0.25
           ? COLORS.textGold
@@ -1746,6 +1760,13 @@ export class GameRenderer {
           ? Math.round(py + ringRadius + 4)
           : Math.round(py - ringRadius - 9);
       this.drawPixelText(ctx, '0.12x', tagX, tagY, COLORS.textCyan, 1, 'center');
+    } else if (aim.focusDenied) {
+      const tagX = clamp(Math.round(px), ARENA.left + 20, ARENA.right - 20);
+      const tagY =
+        py + ringRadius + 10 < ARENA.bottom - 2
+          ? Math.round(py + ringRadius + 4)
+          : Math.round(py - ringRadius - 9);
+      this.drawPixelText(ctx, 'LOW FOCUS', tagX, tagY, COLORS.textDim, 1, 'center');
     }
 
     // 2. Dotted raycast trajectory preview along aim.previewPoints
@@ -2254,7 +2275,30 @@ export class GameRenderer {
       'left',
     );
 
-    // 7. Flow Multiplier (right-aligned on Row 2)
+    // 7. Focus Energy Micro-Bar (Row 2 center-right)
+    const focusRatio = clamp(state.aim.focusRemainingRatio, 0, 1);
+    const focusBarX = 148;
+    const focusBarW = 36;
+    const focusFillW = Math.round((focusBarW - 2) * focusRatio);
+    const focusBarColor = state.aim.focusDenied
+      ? COLORS.wallOverheat
+      : focusRatio > 0.5
+        ? COLORS.textCyan
+        : focusRatio > 0.25
+          ? COLORS.textGold
+          : COLORS.wallOverheat;
+    this.drawPixelText(ctx, 'FOC', focusBarX - 15, 24, COLORS.textDim, 1, 'left');
+    ctx.fillStyle = '#151c33';
+    ctx.fillRect(focusBarX, 24, focusBarW, 5);
+    ctx.fillStyle = '#344270';
+    ctx.fillRect(focusBarX, 24, focusBarW, 1);
+    ctx.fillRect(focusBarX, 28, focusBarW, 1);
+    if (focusFillW > 0) {
+      ctx.fillStyle = focusBarColor;
+      ctx.fillRect(focusBarX + 1, 25, focusFillW, 3);
+    }
+
+    // 8. Flow Multiplier (right-aligned on Row 2)
     const flow = Math.max(1, state.flowMultiplier);
     const flowStr = `x${flow.toFixed(1)}`;
     const flowColor =

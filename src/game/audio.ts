@@ -1175,6 +1175,20 @@ export class AudioEngine {
     freq.exponentialRampToValueAtTime(DEFAULT_FILTER_FREQ, now + 0.14);
   }
 
+  playFocusEmpty(): void {
+    const out = this.prepare();
+    if (!out) return;
+
+    this.playTone(out, {
+      type: 'triangle',
+      startFreq: 210,
+      endFreq: 130,
+      duration: 0.065,
+      gain: 0.14,
+      ramp: 'linear',
+    });
+  }
+
   playShieldBreak(): void {
     const out = this.prepare();
     if (!out) return;
@@ -1247,6 +1261,34 @@ export class AudioEngine {
       endFreq: 980,
       duration: 0.14,
       gain: 0.24,
+    });
+  }
+
+  playShieldCrack(): void {
+    const out = this.prepare();
+    if (!out) return;
+
+    this.playNoise(out, {
+      duration: 0.14,
+      gain: 0.28,
+      filterType: 'highpass',
+      filterFreq: 1800,
+      q: 1.3,
+    });
+    this.playTone(out, {
+      type: 'sawtooth',
+      startFreq: 860,
+      endFreq: 320,
+      duration: 0.14,
+      gain: 0.24,
+      ramp: 'exp',
+    });
+    this.playTone(out, {
+      type: 'triangle',
+      startFreq: 1420,
+      endFreq: 680,
+      duration: 0.12,
+      gain: 0.2,
     });
   }
 

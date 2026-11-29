@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AudioEngine } from '../audio.ts';
 import {
+  calcOverheatTimings,
   COMBAT,
   CONTROLS,
   OVERHEAT,
   PERK_MAX_RANKS,
   PHYSICS,
+  WEAPON_BALANCE,
 } from '../balance.ts';
 import {
   ARENA,
@@ -167,12 +169,16 @@ describe('Ricochet Zero Core Systems', () => {
       engine.handlePointerDown(135, 300, 1, 1000);
       expect(engine.getRenderState().aim.slowMoActive).toBe(false);
 
-      // Drag > 6px downward -> Focus Ring activates
+      // Drag > 6px downward -> Focus Ring activates and deducts FOCUS_ACTIVATION_COST_SEC
       engine.handlePointerMove(135, 340, 1);
       let aim = engine.getRenderState().aim;
       expect(aim.active).toBe(true);
       expect(aim.slowMoActive).toBe(true);
-      expect(aim.focusRemainingRatio).toBeCloseTo(1, 5);
+      expect(aim.focusRemainingRatio).toBeCloseTo(
+        (CONTROLS.AIM_MAX_DURATION_SEC - CONTROLS.FOCUS_ACTIVATION_COST_SEC) /
+          CONTROLS.AIM_MAX_DURATION_SEC,
+        5,
+      );
 
       // While slowMoActive is true (outside ramp-out), simulation runs at AIM_TIME_SCALE (0.12x)
       const beforeSlowTimer = engine.roomTimer;
@@ -182,8 +188,8 @@ describe('Ricochet Zero Core Systems', () => {
       expect(engine.roomTimer - beforeSlowTimer).toBeCloseTo(0.5 * CONTROLS.AIM_TIME_SCALE, 2);
       expect(engine.getRenderState().aim.slowMoActive).toBe(true);
 
-      // Advance remaining 2.05s real time to clear 2.5s total without FP edge drift
-      for (let i = 0; i < 41; i++) {
+      // Advance remaining 1.80s real time to clear remaining 2.25s without FP edge drift
+      for (let i = 0; i < 36; i++) {
         engine.update(0.05);
       }
       aim = engine.getRenderState().aim;
@@ -325,8 +331,9 @@ describe('Ricochet Zero Core Systems', () => {
       expect(engine.player.shield).toBe(1);
       expect(engine.player.hp).toBe(3);
 
-      // Advance roomTimer past OVERHEAT.OVERHEAT_START_SEC (23s)
-      engine.roomTimer = OVERHEAT.OVERHEAT_START_SEC;
+      // Advance roomTimer past dynamic overheatStartSec
+      const oh = calcOverheatTimings(engine.initialRoomEnemyCount, false);
+      engine.roomTimer = oh.overheatStartSec;
 
       // 1st overheated wall bounce: consumes Shield, grants 0 charge
       engine.player.x = ARENA.left + engine.player.radius + 1;
@@ -1033,7 +1040,10 @@ describe('Ricochet Zero Core Systems', () => {
       triggerQuickTap(engine, 135, 260, 2, 1200, 50);
       expect(engine.projectiles).toHaveLength(7);
       expect(engine.projectiles[0].damage).toBeGreaterThan(baseDmg);
-      expect(engine.projectiles[0].damage).toBe(2);
+      expect(engine.projectiles[0].damage).toBeCloseTo(
+        1 + WEAPON_BALANCE.shotgun.caliberBonusPerPellet,
+        5,
+      );
 
       // Upgrade shot_bounce rank 1: bounces once off arena wall (bouncesDone === 1) and despawns on 2nd wall hit
       const bounceEngine = new GameEngine();
@@ -1910,10 +1920,11 @@ describe('Ricochet Zero Core Systems', () => {
       ];
       engine.player.perks.overheat_vent = 2;
       expect(engine.getRenderState().overheatDelaySec).toBe(8);
-      expect(OVERHEAT.OVERHEAT_START_SEC + 8).toBe(31);
+      const baseOh = calcOverheatTimings(engine.initialRoomEnemyCount, false);
+      const effectiveOverheat = baseOh.overheatStartSec + 8;
 
-      // Bounce at roomTimer = 26s (< 31s): NO overheat damage, normal charge gain
-      engine.roomTimer = 26;
+      // Bounce before effectiveOverheat: NO overheat damage, normal charge gain
+      engine.roomTimer = effectiveOverheat - 2;
       engine.player.shield = 1;
       engine.player.hp = 3;
       engine.player.x = ARENA.right - engine.player.radius - 1;
@@ -1930,8 +1941,8 @@ describe('Ricochet Zero Core Systems', () => {
       expect(engine.player.hp).toBe(3);
       expect(engine.player.chargeTier).toBe(1);
 
-      // Bounce at roomTimer = 31.5s (>= 31s): Overheat triggers normally
-      engine.roomTimer = 31.5;
+      // Bounce past effectiveOverheat: Overheat triggers normally
+      engine.roomTimer = effectiveOverheat + 0.5;
       engine.player.iframes = 0;
       engine.player.x = ARENA.right - engine.player.radius - 1;
       engine.player.y = 320;
@@ -2560,10 +2571,10 @@ describe('Ricochet Zero Core Systems', () => {
       engine.startNewRun('railgun');
       engine.player.weaponUpgradeBudget = 1;
       engine.player.weaponMods.rail_width = 1;
-      engine.player.perks.longer_focus = 1;
 
       const baseFocus = engine.getRenderState().aim.focusRemainingRatio;
       expect(baseFocus).toBe(1);
+      engine.player.perks.longer_focus = 1;
 
       engine.phase = 'draft';
       engine.selectDraftOption({
@@ -2627,8 +2638,8 @@ describe('Ricochet Zero Core Systems', () => {
       }
       expect(engine.roomTimer - before).toBeCloseTo(0.5 * CONTROLS.AIM_TIME_SCALE, 2);
 
-      // Advance into the final 0.25s ramp-out window (2.5s - 0.5s - 0.05s = 1.95s remaining; advance 1.85s -> 0.1s left)
-      for (let i = 0; i < 37; i++) {
+      // Advance into the final 0.25s ramp-out window (2.5s - 0.25s cost - 0.05s - 0.5s = 1.70s remaining; advance 1.60s -> 0.10s left)
+      for (let i = 0; i < 32; i++) {
         engine.update(0.05);
       }
       expect(engine.getRenderState().aim.slowMoActive).toBe(true);
