@@ -392,7 +392,7 @@ describe('Ricochet Zero Core Systems', () => {
         stateTimer: 10,
       });
 
-      // Tier 0 shot: damage = 3 + 0 * 2 = 3
+      // Tier 0 chip shot: damage = 1.5 (rail.tier0Damage), allows immediate fire without bouncing
       const targetTier0 = makeTarget(135, 200);
       engine.enemies = [targetTier0];
       engine.player.x = 135;
@@ -404,9 +404,29 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.armored = true;
       engine.player.chargeTier = 0;
       triggerQuickTap(engine, 135, 350);
-      expect(targetTier0.hp).toBe(17);
+      expect(targetTier0.hp).toBe(18.5);
+      expect(engine.player.vx).toBe(0);
+      expect(engine.player.vy).toBe(0);
 
-      // Tier 3 shot: damage = 3 + 3 * 2 = 9
+      // Wait past 0.24s anti-macro fire cooldown, then Tier 1 shot: damage = 3 + 1 * 2 = 5
+      for (let i = 0; i < 32; i++) {
+        engine.stepSimulation(PHYSICS.FIXED_DT);
+      }
+      engine.player.x = 135;
+      engine.player.y = 350;
+      engine.player.vx = 0;
+      engine.player.vy = -300;
+      engine.player.aimDirX = 0;
+      engine.player.aimDirY = -1;
+      engine.player.armored = true;
+      engine.player.chargeTier = 1;
+      triggerQuickTap(engine, 135, 350, 2, 1400, 50);
+      expect(targetTier0.hp).toBe(13.5);
+
+      // Wait past 0.24s anti-macro fire cooldown, then Tier 3 shot: damage = 3 + 3 * 2 = 9
+      for (let i = 0; i < 32; i++) {
+        engine.stepSimulation(PHYSICS.FIXED_DT);
+      }
       const targetTier3 = makeTarget(135, 200);
       engine.enemies = [targetTier3];
       engine.player.x = 135;
@@ -417,15 +437,35 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.aimDirY = -1;
       engine.player.armored = true;
       engine.player.chargeTier = 3;
-      triggerQuickTap(engine, 135, 350, 2, 2000, 50);
+      triggerQuickTap(engine, 135, 350, 3, 2000, 50);
       expect(targetTier3.hp).toBe(11);
     });
 
-    it('shotgun spawns pellets forward and applies backward recoil velocity to player', () => {
+    it('shotgun fires soft unarmored 3-pellet chip shot at tier 0 and full armored recoil at tier 1+', () => {
       const engine = new GameEngine();
       engine.startNewRun('shotgun');
       engine.hazards = [];
 
+      // Tier 0: 3 chip pellets @ 0.5 dmg and soft unarmored recoil (125 px/s < 150)
+      engine.player.x = 135;
+      engine.player.y = 300;
+      engine.player.vx = 0;
+      engine.player.vy = -300;
+      engine.player.aimDirX = 0;
+      engine.player.aimDirY = -1;
+      engine.player.armored = true;
+      engine.player.chargeTier = 0;
+
+      triggerQuickTap(engine, 135, 300, 1, 900, 50);
+      expect(engine.projectiles).toHaveLength(3);
+      expect(engine.projectiles[0].damage).toBeCloseTo(0.5, 5);
+      expect(engine.player.armored).toBe(false);
+      expect(engine.player.vy).toBeCloseTo(125, 4);
+
+      for (let i = 0; i < 32; i++) {
+        engine.stepSimulation(PHYSICS.FIXED_DT);
+      }
+      engine.projectiles = [];
       engine.player.x = 135;
       engine.player.y = 300;
       engine.player.vx = 0;
@@ -435,7 +475,7 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.armored = true;
       engine.player.chargeTier = 1;
 
-      triggerQuickTap(engine, 135, 300);
+      triggerQuickTap(engine, 135, 300, 2, 1200, 50);
 
       // 5 + tier = 6 pellets moving forward (-Y)
       expect(engine.projectiles).toHaveLength(6);
@@ -450,12 +490,29 @@ describe('Ricochet Zero Core Systems', () => {
       expect(engine.player.vy).toBeCloseTo(287, 4);
     });
 
-    it('sawblade spawns a bouncing sawblade with 2 + chargeTier bounces', () => {
+    it('sawblade throws a 0-bounce chip blade at tier 0 and 1 + chargeTier bounces at tier 1+', () => {
       const engine = new GameEngine();
       engine.startNewRun('sawblade');
       engine.hazards = [];
 
-      for (const tier of [0, 1, 2, 3]) {
+      // Tier 0 throws a 0-bounce chip blade (1 dmg)
+      engine.player.x = 135;
+      engine.player.y = 300;
+      engine.player.vx = 0;
+      engine.player.vy = -300;
+      engine.player.aimDirX = 0;
+      engine.player.aimDirY = -1;
+      engine.player.armored = true;
+      engine.player.chargeTier = 0;
+      triggerQuickTap(engine, 135, 300, 99, 900, 50);
+      expect(engine.sawblades).toHaveLength(1);
+      expect(engine.sawblades[0].bouncesLeft).toBe(0);
+      expect(engine.sawblades[0].damage).toBe(1);
+
+      for (const tier of [1, 2, 3]) {
+        for (let i = 0; i < 32; i++) {
+          engine.stepSimulation(PHYSICS.FIXED_DT);
+        }
         engine.sawblades = [];
         engine.player.x = 135;
         engine.player.y = 300;
@@ -466,19 +523,19 @@ describe('Ricochet Zero Core Systems', () => {
         engine.player.armored = true;
         engine.player.chargeTier = tier;
 
-        triggerQuickTap(engine, 135, 300, tier + 1, 1000 + tier * 200, 50);
+        triggerQuickTap(engine, 135, 300, tier + 1, 1000 + tier * 300, 50);
         expect(engine.sawblades).toHaveLength(1);
-        expect(engine.sawblades[0].bouncesLeft).toBe(2 + tier);
+        expect(engine.sawblades[0].bouncesLeft).toBe(1 + tier);
       }
     });
 
-    it('arccoil chains lightning across nearby enemies up to 2 + chargeTier jumps', () => {
+    it('arccoil hits 1 target for 1.5 chip dmg at tier 0 and chains 1 + chargeTier targets at tier 1+', () => {
       const makeChain = (): Enemy[] =>
         [0, 1, 2, 3, 4, 5].map((i) => ({
           id: 2000 + i,
           kind: 'slime',
           x: 135,
-          y: 280 - i * 40, // 40px apart (well within chainRange = 95)
+          y: 280 - i * 40, // 40px apart (within chainRange = 78)
           vx: 0,
           vy: 0,
           radius: 10,
@@ -490,7 +547,23 @@ describe('Ricochet Zero Core Systems', () => {
           stateTimer: 10,
         }));
 
-      for (const tier of [0, 2, 3]) {
+      const t0Engine = new GameEngine();
+      t0Engine.startNewRun('arccoil');
+      t0Engine.hazards = [];
+      t0Engine.enemies = makeChain();
+      t0Engine.player.x = 135;
+      t0Engine.player.y = 330;
+      t0Engine.player.vx = 0;
+      t0Engine.player.vy = -300;
+      t0Engine.player.aimDirX = 0;
+      t0Engine.player.aimDirY = -1;
+      t0Engine.player.armored = true;
+      t0Engine.player.chargeTier = 0;
+      triggerQuickTap(t0Engine, 135, 330);
+      expect(t0Engine.enemies.filter((e) => e.hp < e.maxHp)).toHaveLength(1);
+      expect(t0Engine.enemies[0].hp).toBeCloseTo(18.5, 5);
+
+      for (const tier of [1, 2, 3]) {
         const engine = new GameEngine();
         engine.startNewRun('arccoil');
         engine.hazards = [];
@@ -508,7 +581,7 @@ describe('Ricochet Zero Core Systems', () => {
         triggerQuickTap(engine, 135, 330);
 
         const damagedCount = engine.enemies.filter((e) => e.hp < e.maxHp).length;
-        expect(damagedCount).toBe(2 + tier);
+        expect(damagedCount).toBe(1 + tier);
       }
     });
   });
@@ -561,7 +634,7 @@ describe('Ricochet Zero Core Systems', () => {
       boss.angle = Math.PI / 2;
       const initialHp = boss.hp;
 
-      // Attack from in front of boss.angle (player below boss aiming upward)
+      // Attack from in front of boss.angle (player below boss aiming upward, charged tier 1)
       engine.player.x = boss.x;
       engine.player.y = boss.y + 90;
       engine.player.vx = 0;
@@ -569,13 +642,16 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.aimDirX = 0;
       engine.player.aimDirY = -1;
       engine.player.armored = true;
-      engine.player.chargeTier = 0;
+      engine.player.chargeTier = 1;
 
       triggerQuickTap(engine, engine.player.x, engine.player.y, 1, 1000, 50);
       expect(boss.hp).toBe(initialHp);
       expect(engine.floatingTexts.some((ft) => ft.text === 'DEFLECT!')).toBe(true);
 
-      // Attack from behind boss.angle (player above boss aiming downward)
+      // Wait past fire cycle cooldown, then attack from behind boss.angle
+      for (let i = 0; i < 32; i++) {
+        engine.stepSimulation(PHYSICS.FIXED_DT);
+      }
       engine.floatingTexts = [];
       engine.player.x = boss.x;
       engine.player.y = boss.y - 70;
@@ -584,12 +660,12 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.aimDirX = 0;
       engine.player.aimDirY = 1;
       engine.player.armored = true;
-      engine.player.chargeTier = 0;
+      engine.player.chargeTier = 1;
 
       triggerQuickTap(engine, engine.player.x, engine.player.y, 2, 1200, 50);
-      // Railgun tier 0 deals 3 base + 1 rear weakspot crit = 4 damage
-      expect(boss.hp).toBe(initialHp - 4);
-      expect(engine.floatingTexts.some((ft) => ft.text === 'CRIT -4!')).toBe(true);
+      // Railgun tier 1 deals 5 base + 1 rear weakspot crit = 6 damage
+      expect(boss.hp).toBe(initialHp - 6);
+      expect(engine.floatingTexts.some((ft) => ft.text === 'CRIT -6!')).toBe(true);
     });
   });
 
@@ -735,12 +811,12 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.aimDirX = 0;
       engine.player.aimDirY = -1;
       engine.player.armored = true;
-      engine.player.chargeTier = 0;
+      engine.player.chargeTier = 1;
 
       triggerQuickTap(engine, 135, 320);
 
-      // PrimaryArc damage = 3 at tier 0 (not downgraded to 1 by bumper)
-      expect(slime.hp).toBe(7);
+      // PrimaryArc damage = 4 at tier 1 (not downgraded to 1 by bumper)
+      expect(slime.hp).toBe(6);
     });
 
     it('Charged Shotgun kills increment flowMultiplier and cancelActiveInput clears stuck slow-mo', () => {
@@ -845,13 +921,16 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.aimDirX = dir30.x;
       engine.player.aimDirY = dir30.y;
       engine.player.armored = true;
-      engine.player.chargeTier = 0;
+      engine.player.chargeTier = 1;
 
       triggerQuickTap(engine, pos30X, pos30Y, 1, 1000, 50);
       expect(boss.hp).toBe(20);
       expect(engine.floatingTexts.some((ft) => ft.text === 'DEFLECT!')).toBe(true);
 
-      // 60 deg from boss.angle (previously deflected at 75 deg, now passes!): deals 3 + 1 crit = 4 damage
+      // Wait past fire cycle cooldown; 60 deg from boss.angle passes: deals 5 + 1 crit = 6 damage
+      for (let i = 0; i < 32; i++) {
+        engine.stepSimulation(PHYSICS.FIXED_DT);
+      }
       engine.floatingTexts = [];
       const angle60 = boss.angle + (60 * Math.PI) / 180;
       const pos60X = boss.x + Math.cos(angle60) * 80;
@@ -866,11 +945,11 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.aimDirX = dir60.x;
       engine.player.aimDirY = dir60.y;
       engine.player.armored = true;
-      engine.player.chargeTier = 0;
+      engine.player.chargeTier = 1;
 
       triggerQuickTap(engine, pos60X, pos60Y, 2, 1200, 50);
-      expect(boss.hp).toBe(16);
-      expect(engine.floatingTexts.some((ft) => ft.text === 'CRIT -4!')).toBe(true);
+      expect(boss.hp).toBe(14);
+      expect(engine.floatingTexts.some((ft) => ft.text === 'CRIT -6!')).toBe(true);
     });
 
     it('selects distinct room tracks 0..3 for rooms 1..4 and boss track 4 for boss rooms safely in headless mode', () => {
@@ -929,16 +1008,19 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.aimDirX = 0;
       engine.player.aimDirY = -1;
       engine.player.armored = true;
-      engine.player.chargeTier = 0;
+      engine.player.chargeTier = 1;
 
       triggerQuickTap(engine, 135, 300, 1, 1000, 50);
       expect(engine.beams).toHaveLength(1);
       const baseWidth = engine.beams[0].width;
       const baseDamage = 20 - baseTarget.hp;
       expect(engine.beams[0].color).toBe(COLORS.playerBullet);
-      expect(baseDamage).toBe(3);
+      expect(baseDamage).toBe(5);
 
       // Now upgrade rail_beams: 1 and rail_width: 1 (MAX_WEAPON_MOD_RANK = 1)
+      for (let i = 0; i < 32; i++) {
+        engine.stepSimulation(PHYSICS.FIXED_DT);
+      }
       engine.beams = [];
       baseTarget.hp = 20;
       engine.player.weaponMods.rail_beams = 1;
@@ -948,7 +1030,7 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.aimDirX = 0;
       engine.player.aimDirY = -1;
       engine.player.armored = true;
-      engine.player.chargeTier = 0;
+      engine.player.chargeTier = 1;
 
       triggerQuickTap(engine, 135, 300, 2, 1200, 50);
       expect(engine.beams).toHaveLength(2);
@@ -982,8 +1064,6 @@ describe('Ricochet Zero Core Systems', () => {
       };
       bounceEngine.enemies = [boss];
 
-      // Aim from (165, 120) toward top wall at (150, 40) -> segment 1 misses boss,
-      // reflects off top wall downward through (123.75, 180) into boss's unshielded rear
       const dir = normalize(-15, -80);
       bounceEngine.player.x = 165;
       bounceEngine.player.y = 120;
@@ -992,23 +1072,40 @@ describe('Ricochet Zero Core Systems', () => {
       bounceEngine.player.aimDirX = dir.x;
       bounceEngine.player.aimDirY = dir.y;
       bounceEngine.player.armored = true;
-      bounceEngine.player.chargeTier = 0;
+      bounceEngine.player.chargeTier = 1;
 
       triggerQuickTap(bounceEngine, 165, 120, 3, 1400, 50);
       expect(bounceEngine.beams).toHaveLength(2);
       expect(bounceEngine.beams[0].color).toBe(COLORS.playerBullet);
       expect(bounceEngine.beams[1].color).toBe(COLORS.playerBullet);
-      expect(boss.hp).toBe(16); // 3 base + 1 rear weakspot crit
-      expect(bounceEngine.floatingTexts.some((ft) => ft.text === 'CRIT -4!')).toBe(true);
+      expect(boss.hp).toBe(14); // 5 tier-1 + 1 rear weakspot crit
+      expect(bounceEngine.floatingTexts.some((ft) => ft.text === 'CRIT -6!')).toBe(true);
     });
 
     it('applies Shotgun upgrades (shot_pellets, shot_bounce, shot_caliber) with COLORS.playerBullet', () => {
       const engine = new GameEngine();
       engine.startNewRun('shotgun');
       engine.hazards = [];
-      engine.enemies = [];
+      engine.enemies = [
+        {
+          id: 10149,
+          kind: 'slime',
+          x: 245,
+          y: 450,
+          vx: 0,
+          vy: 0,
+          radius: 10,
+          hp: 50,
+          maxHp: 50,
+          hitFlash: 0,
+          slammedTimer: 0,
+          angle: 0,
+          stateTimer: 99,
+          canShoot: false,
+        },
+      ];
 
-      // Base tier 0: 4 pellets, damage 1
+      // Base tier 1: 6 pellets, damage 1
       engine.player.x = 135;
       engine.player.y = 260;
       engine.player.vx = 0;
@@ -1016,15 +1113,17 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.aimDirX = 0;
       engine.player.aimDirY = -1;
       engine.player.armored = true;
-      engine.player.chargeTier = 0;
+      engine.player.chargeTier = 1;
 
       triggerQuickTap(engine, 135, 260, 1, 1000, 50);
-      expect(engine.projectiles).toHaveLength(5);
+      expect(engine.projectiles).toHaveLength(6);
       const baseDmg = engine.projectiles[0].damage;
       expect(baseDmg).toBe(1);
       expect(engine.projectiles.every((pr) => pr.color === COLORS.playerBullet)).toBe(true);
 
-      // Upgrade shot_pellets (+2/rank) & shot_caliber (+1 dmg/rank), capped at rank 1
+      for (let i = 0; i < 32; i++) {
+        engine.stepSimulation(PHYSICS.FIXED_DT);
+      }
       engine.projectiles = [];
       engine.player.weaponMods.shot_pellets = 1;
       engine.player.weaponMods.shot_caliber = 1;
@@ -1035,10 +1134,10 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.aimDirX = 0;
       engine.player.aimDirY = -1;
       engine.player.armored = true;
-      engine.player.chargeTier = 0;
+      engine.player.chargeTier = 1;
 
       triggerQuickTap(engine, 135, 260, 2, 1200, 50);
-      expect(engine.projectiles).toHaveLength(7);
+      expect(engine.projectiles).toHaveLength(8);
       expect(engine.projectiles[0].damage).toBeGreaterThan(baseDmg);
       expect(engine.projectiles[0].damage).toBeCloseTo(
         1 + WEAPON_BALANCE.shotgun.caliberBonusPerPellet,
@@ -1076,7 +1175,7 @@ describe('Ricochet Zero Core Systems', () => {
       bounceEngine.player.aimDirX = cornerDir.x;
       bounceEngine.player.aimDirY = cornerDir.y;
       bounceEngine.player.armored = true;
-      bounceEngine.player.chargeTier = 0;
+      bounceEngine.player.chargeTier = 1;
 
       triggerQuickTap(bounceEngine, 28, 85, 3, 1400, 50);
       expect(bounceEngine.projectiles.length).toBeGreaterThan(0);
@@ -1092,7 +1191,6 @@ describe('Ricochet Zero Core Systems', () => {
       }
 
       expect(sawFirstBounce).toBe(true);
-      // All pellets hit a second wall within ~0.25s (< 0.41s life) and despawn
       expect(bounceEngine.projectiles).toHaveLength(0);
     });
 
@@ -1100,7 +1198,24 @@ describe('Ricochet Zero Core Systems', () => {
       const engine = new GameEngine();
       engine.startNewRun('sawblade');
       engine.hazards = [];
-      engine.enemies = [];
+      engine.enemies = [
+        {
+          id: 10199,
+          kind: 'slime',
+          x: 245,
+          y: 450,
+          vx: 0,
+          vy: 0,
+          radius: 10,
+          hp: 50,
+          maxHp: 50,
+          hitFlash: 0,
+          slammedTimer: 0,
+          angle: 0,
+          stateTimer: 99,
+          canShoot: false,
+        },
+      ];
 
       engine.player.x = 135;
       engine.player.y = 260;
@@ -1109,7 +1224,7 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.aimDirX = 0;
       engine.player.aimDirY = -1;
       engine.player.armored = true;
-      engine.player.chargeTier = 0;
+      engine.player.chargeTier = 1;
 
       triggerQuickTap(engine, 135, 260, 1, 1000, 50);
       expect(engine.sawblades).toHaveLength(1);
@@ -1117,6 +1232,9 @@ describe('Ricochet Zero Core Systems', () => {
       const baseRadius = engine.sawblades[0].radius;
       const baseDamage = engine.sawblades[0].damage;
 
+      for (let i = 0; i < 32; i++) {
+        engine.stepSimulation(PHYSICS.FIXED_DT);
+      }
       engine.sawblades = [];
       engine.player.weaponMods.saw_count = 1;
       engine.player.weaponMods.saw_bounce = 1;
@@ -1126,7 +1244,7 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.aimDirX = 0;
       engine.player.aimDirY = -1;
       engine.player.armored = true;
-      engine.player.chargeTier = 0;
+      engine.player.chargeTier = 1;
 
       triggerQuickTap(engine, 135, 260, 2, 1200, 50);
       expect(engine.sawblades).toHaveLength(2);
@@ -1151,7 +1269,7 @@ describe('Ricochet Zero Core Systems', () => {
       forkEngine.player.aimDirX = 0;
       forkEngine.player.aimDirY = -1;
       forkEngine.player.armored = true;
-      forkEngine.player.chargeTier = 0;
+      forkEngine.player.chargeTier = 1;
 
       triggerQuickTap(forkEngine, 135, 260, 1, 1000, 50);
       expect(forkEngine.arcs).toHaveLength(2);
@@ -1188,24 +1306,24 @@ describe('Ricochet Zero Core Systems', () => {
         engine.player.aimDirX = 0;
         engine.player.aimDirY = -1;
         engine.player.armored = true;
-        engine.player.chargeTier = 0;
+        engine.player.chargeTier = 1;
 
         triggerQuickTap(engine, 135, 300, 1, 1000, 50);
         return targets;
       };
 
       const baseTargets = makeChainLine(0, 0);
-      // Base maxJumps = 2 at tier 0: hits first 2 enemies (primary=3, chain=1), skips 3rd & 4th
-      expect(20 - baseTargets[0].hp).toBe(3);
-      expect(20 - baseTargets[1].hp).toBe(1);
+      // Base maxJumps = 1 + 1 = 2 at tier 1: hits first 2 enemies (primary=4, chain=2), skips 3rd & 4th
+      expect(20 - baseTargets[0].hp).toBe(4);
+      expect(20 - baseTargets[1].hp).toBe(2);
       expect(20 - baseTargets[2].hp).toBe(0);
       expect(20 - baseTargets[3].hp).toBe(0);
 
       const upgradedTargets = makeChainLine(1, 1);
-      // arc_jumps rank 1 -> maxJumps = 3; arc_overload rank 1 -> primary=4, chain=2
-      expect(20 - upgradedTargets[0].hp).toBe(4);
-      expect(20 - upgradedTargets[1].hp).toBe(2);
-      expect(20 - upgradedTargets[2].hp).toBe(2);
+      // arc_jumps rank 1 -> maxJumps = 3; arc_overload rank 1 -> primary=5, chain=3
+      expect(20 - upgradedTargets[0].hp).toBe(5);
+      expect(20 - upgradedTargets[1].hp).toBe(3);
+      expect(20 - upgradedTargets[2].hp).toBe(3);
       expect(20 - upgradedTargets[3].hp).toBe(0);
     });
 
@@ -1346,28 +1464,27 @@ describe('Ricochet Zero Core Systems', () => {
       }
     });
 
-    it('triggers brake_shockwave bullet clear only when chargeTier >= 1', () => {
+    it('reworked brake_shockwave (Kinetic Repulsor) blasts enemies without erasing bullets', () => {
       const engine = new GameEngine();
       engine.startNewRun('railgun');
       engine.hazards = [];
-      engine.enemies = [
-        {
-          id: 20001,
-          kind: 'slime',
-          x: 230,
-          y: 70,
-          vx: 0,
-          vy: 0,
-          radius: 10,
-          hp: 20,
-          maxHp: 20,
-          hitFlash: 0,
-          slammedTimer: 0,
-          angle: 0,
-          stateTimer: 10,
-          canShoot: false,
-        },
-      ];
+      const nearbySlime: Enemy = {
+        id: 20001,
+        kind: 'slime',
+        x: 135,
+        y: 278,
+        vx: 0,
+        vy: 0,
+        radius: 10,
+        hp: 20,
+        maxHp: 20,
+        hitFlash: 0,
+        slammedTimer: 0,
+        angle: 0,
+        stateTimer: 10,
+        canShoot: false,
+      };
+      engine.enemies = [nearbySlime];
 
       engine.player.perks.brake_shockwave = 1;
       engine.player.x = 135;
@@ -1384,7 +1501,7 @@ describe('Ricochet Zero Core Systems', () => {
           id: 20002,
           fromPlayer: false,
           x: 135,
-          y: 280,
+          y: 268,
           vx: 0,
           vy: 60,
           radius: 3.5,
@@ -1394,11 +1511,17 @@ describe('Ricochet Zero Core Systems', () => {
         },
       ];
 
-      // Uncharged Brake Tap (chargeTier = 0) does NOT clear adjacent enemy bullet
+      // Uncharged Brake Tap (chargeTier = 0) does NOT repel or clear bullets
       triggerQuickTap(engine, 135, 300, 1, 1000, 50);
       expect(engine.projectiles).toHaveLength(1);
+      expect(nearbySlime.slammedTimer).toBe(0);
 
-      // Charged Brake Tap (chargeTier = 1) DOES clear adjacent enemy bullet
+      // Wait past 0.24s fire cycle cooldown, then Charged Brake Tap (chargeTier = 1) blasts enemies into walls (slammedTimer > 0) WITHOUT deleting bullets
+      for (let i = 0; i < 32; i++) {
+        engine.stepSimulation(PHYSICS.FIXED_DT);
+      }
+      engine.player.x = 135;
+      engine.player.y = 300;
       engine.player.vx = 0;
       engine.player.vy = -260;
       engine.player.aimDirX = 0;
@@ -1407,7 +1530,9 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.chargeTier = 1;
 
       triggerQuickTap(engine, 135, 300, 2, 1200, 50);
-      expect(engine.projectiles).toHaveLength(0);
+      expect(engine.projectiles).toHaveLength(1);
+      expect(nearbySlime.vy).toBeLessThan(-100);
+      expect(nearbySlime.slammedTimer).toBeGreaterThan(0);
     });
 
     it('keeps Room 1 Slimes non-shooting for 4s while Room 2+ Slimes fire crimson bullets', () => {
@@ -1606,7 +1731,7 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.aimDirX = 0;
       engine.player.aimDirY = -1;
       engine.player.armored = true;
-      engine.player.chargeTier = 0;
+      engine.player.chargeTier = 1;
 
       triggerQuickTap(engine, 135, 300, 1, 1000, 50);
 
@@ -1981,7 +2106,7 @@ describe('Ricochet Zero Core Systems', () => {
       engine.enemies = [target];
       engine.player.perks.momentum_edge = 1;
 
-      // Speed 320 (>= 290): Railgun Tier 0 deals 3 + 1 = 4 damage and shows 'FAST SHOT!'
+      // Speed 320 (>= 290): Railgun Tier 1 deals 5 + 1 = 6 damage and shows 'FAST SHOT!'
       engine.player.x = 135;
       engine.player.y = 300;
       engine.player.vx = 0;
@@ -1989,13 +2114,16 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.aimDirX = 0;
       engine.player.aimDirY = -1;
       engine.player.armored = true;
-      engine.player.chargeTier = 0;
+      engine.player.chargeTier = 1;
 
       triggerQuickTap(engine, 135, 300, 1, 1000, 50);
-      expect(target.hp).toBe(6);
+      expect(target.hp).toBe(4);
       expect(engine.floatingTexts.some((ft) => ft.text === 'FAST SHOT!')).toBe(true);
 
-      // Speed 200 (< 290): Railgun Tier 0 deals base damage 3 and no 'FAST SHOT!'
+      // Wait past fire cycle cooldown; Speed 200 (< 290): Railgun Tier 1 deals base damage 5 and no 'FAST SHOT!'
+      for (let i = 0; i < 32; i++) {
+        engine.stepSimulation(PHYSICS.FIXED_DT);
+      }
       engine.floatingTexts = [];
       engine.player.x = 135;
       engine.player.y = 300;
@@ -2004,10 +2132,10 @@ describe('Ricochet Zero Core Systems', () => {
       engine.player.aimDirX = 0;
       engine.player.aimDirY = -1;
       engine.player.armored = true;
-      engine.player.chargeTier = 0;
+      engine.player.chargeTier = 1;
 
       triggerQuickTap(engine, 135, 300, 2, 1200, 50);
-      expect(target.hp).toBe(3);
+      expect(target.hp).toBe(-1);
       expect(engine.floatingTexts.some((ft) => ft.text === 'FAST SHOT!')).toBe(false);
     });
 
@@ -2618,17 +2746,17 @@ describe('Ricochet Zero Core Systems', () => {
       expect(rm20.enemies.some((e) => e.kind === 'sniper')).toBe(true);
     });
 
-    it('activates 0.12x slow-mo on >=90ms hold without drag and smoothly ramps out near expiry', () => {
+    it('activates 0.12x slow-mo on >=160ms hold without drag and smoothly ramps out near expiry', () => {
       const engine = new GameEngine();
       engine.startNewRun('railgun');
 
       engine.handlePointerDown(135, 300, 1, 1000);
       expect(engine.getRenderState().aim.slowMoActive).toBe(false);
 
-      // Hold without dragging past 90ms
-      engine.update(0.05);
+      // Hold without dragging past 160ms
+      engine.update(0.10);
       expect(engine.getRenderState().aim.slowMoActive).toBe(false);
-      engine.update(0.05);
+      engine.update(0.08);
       expect(engine.getRenderState().aim.slowMoActive).toBe(true);
 
       // Verify time runs at 0.12x
@@ -2638,8 +2766,8 @@ describe('Ricochet Zero Core Systems', () => {
       }
       expect(engine.roomTimer - before).toBeCloseTo(0.5 * CONTROLS.AIM_TIME_SCALE, 2);
 
-      // Advance into the final 0.25s ramp-out window (2.5s - 0.25s cost - 0.05s - 0.5s = 1.70s remaining; advance 1.60s -> 0.10s left)
-      for (let i = 0; i < 32; i++) {
+      // Advance into the final 0.25s ramp-out window (2.5s - 0.25s cost - 0.08s - 0.5s = 1.67s remaining; advance 1.55s -> 0.12s left)
+      for (let i = 0; i < 31; i++) {
         engine.update(0.05);
       }
       expect(engine.getRenderState().aim.slowMoActive).toBe(true);
@@ -2756,6 +2884,248 @@ describe('Ricochet Zero Core Systems', () => {
       // Both enemies took heavy damage (frontEnemy point-blank + wall slam; rearEnemy pierced)
       expect(frontEnemy.hp).toBeLessThan(12);
       expect(rearEnemy.hp).toBeLessThan(20);
+    });
+  });
+
+  describe('14. Anti-Exploit Gates, Sawblade Screen Cap & Tighter Aim Balance', () => {
+    it('launches micro-drags (< 25% pullRatio) as unarmored hops that cannot Brake & Fire', () => {
+      const engine = new GameEngine();
+      engine.startNewRun('railgun');
+      engine.hazards = [];
+      engine.enemies = [];
+
+      expect(PHYSICS.ARMORED_SPEED_THRESHOLD).toBe(150);
+
+      // Default pullSensitivityPx = 68; 15px drag (> 13px threshold) gives ratio ~0.22 < 0.25
+      engine.handlePointerDown(135, 300, 1, 1000);
+      engine.handlePointerMove(135, 315, 1);
+      engine.handlePointerUp(135, 315, 1, 1120);
+
+      expect(engine.player.armored).toBe(false);
+      expect(Math.hypot(engine.player.vx, engine.player.vy)).toBeLessThan(
+        PHYSICS.ARMORED_SPEED_THRESHOLD,
+      );
+
+      // Tapping after a micro-hop does NOT fire
+      triggerQuickTap(engine, 135, 300, 2, 1300, 40);
+      expect(engine.beams).toHaveLength(0);
+    });
+
+    it('enforces normal-impact wall gate (shallow wall scrapes yield 0 Charge & 0 Focus refund)', () => {
+      const engine = new GameEngine();
+      engine.startNewRun('railgun');
+      engine.hazards = [];
+      engine.enemies = [
+        {
+          id: 95001,
+          kind: 'slime',
+          x: 230,
+          y: 70,
+          vx: 0,
+          vy: 0,
+          radius: 10,
+          hp: 20,
+          maxHp: 20,
+          hitFlash: 0,
+          slammedTimer: 0,
+          angle: 0,
+          stateTimer: 99,
+          canShoot: false,
+        },
+      ];
+
+      // Shallow scrape along left wall: high parallel Y speed (300), tiny normal X speed (-40 < 165)
+      engine.player.x = ARENA.left + engine.player.radius + 0.2;
+      engine.player.y = 300;
+      engine.player.vx = -40;
+      engine.player.vy = -300;
+      engine.player.armored = true;
+      engine.player.chargeTier = 0;
+
+      engine.stepSimulation(PHYSICS.FIXED_DT);
+      expect(engine.player.chargeTier).toBe(0);
+
+      // Crisp perpendicular bank (-300 into left wall): grants +1 Charge Tier
+      engine.player.x = ARENA.left + engine.player.radius + 1;
+      engine.player.y = 300;
+      engine.player.vx = -300;
+      engine.player.vy = 0;
+      engine.player.armored = true;
+      engine.stepSimulation(PHYSICS.FIXED_DT);
+      expect(engine.player.chargeTier).toBe(1);
+    });
+
+    it('blocks rapid macro-tapping within WEAPON_FIRE_COOLDOWN_SEC (CYCLING)', () => {
+      const engine = new GameEngine();
+      engine.startNewRun('railgun');
+      engine.hazards = [];
+      engine.enemies = [];
+
+      engine.player.x = 135;
+      engine.player.y = 300;
+      engine.player.vx = 0;
+      engine.player.vy = -260;
+      engine.player.aimDirX = 0;
+      engine.player.aimDirY = -1;
+      engine.player.armored = true;
+      engine.player.chargeTier = 1;
+      triggerQuickTap(engine, 135, 300, 1, 1000, 50);
+      expect(engine.beams).toHaveLength(1);
+
+      // Immediate second tap without advancing simulation hits CYCLING
+      engine.beams = [];
+      engine.player.vx = 0;
+      engine.player.vy = -260;
+      engine.player.armored = true;
+      engine.player.chargeTier = 1;
+      triggerQuickTap(engine, 135, 300, 2, 1100, 50);
+      expect(engine.beams).toHaveLength(0);
+      expect(engine.floatingTexts.some((ft) => ft.text === 'CYCLING')).toBe(true);
+    });
+
+    it('caps simultaneous Sawblades at 2 (3 with saw_count) and shatters the oldest blade on overflow', () => {
+      const engine = new GameEngine();
+      engine.startNewRun('sawblade');
+      engine.hazards = [];
+      engine.enemies = [
+        {
+          id: 95501,
+          kind: 'slime',
+          x: 245,
+          y: 450,
+          vx: 0,
+          vy: 0,
+          radius: 10,
+          hp: 50,
+          maxHp: 50,
+          hitFlash: 0,
+          slammedTimer: 0,
+          angle: 0,
+          stateTimer: 99,
+          canShoot: false,
+        },
+      ];
+
+      const fireOneBlade = (pointerId: number, ts: number) => {
+        for (let i = 0; i < 32; i++) {
+          engine.stepSimulation(PHYSICS.FIXED_DT);
+        }
+        engine.player.x = 135;
+        engine.player.y = 300;
+        engine.player.vx = 0;
+        engine.player.vy = -260;
+        engine.player.aimDirX = 0;
+        engine.player.aimDirY = -1;
+        engine.player.armored = true;
+        engine.player.chargeTier = 1;
+        triggerQuickTap(engine, 135, 300, pointerId, ts, 50);
+      };
+
+      fireOneBlade(1, 1000);
+      fireOneBlade(2, 1400);
+      expect(engine.sawblades).toHaveLength(2);
+      const firstId = engine.sawblades[0].id;
+
+      // 3rd fire pops oldest blade (firstId) and stays capped at 2
+      fireOneBlade(3, 1800);
+      expect(engine.sawblades).toHaveLength(2);
+      expect(engine.sawblades.some((s) => s.id === firstId)).toBe(false);
+
+      // With saw_count (Twin Blades), simultaneous cap increases to 3
+      engine.player.weaponMods.saw_count = 1;
+      fireOneBlade(4, 2200);
+      expect(engine.sawblades).toHaveLength(3);
+    });
+
+    it('Arc Coil rejects backward point-blank and 45-deg off-axis targets while hitting aligned targets', () => {
+      const engine = new GameEngine();
+      engine.startNewRun('arccoil');
+      engine.hazards = [];
+
+      const behindTarget: Enemy = {
+        id: 96001,
+        kind: 'slime',
+        x: 135,
+        y: 274, // 14px behind player (point-blank distance but dot = -1)
+        vx: 0,
+        vy: 0,
+        radius: 10,
+        hp: 20,
+        maxHp: 20,
+        hitFlash: 0,
+        slammedTimer: 0,
+        angle: 0,
+        stateTimer: 99,
+        canShoot: false,
+      };
+      const offAxisTarget: Enemy = {
+        ...behindTarget,
+        id: 96002,
+        x: 175, // 45 deg off forward -Y axis (dot ~ 0.707 < 0.90)
+        y: 220,
+      };
+      engine.enemies = [behindTarget, offAxisTarget];
+
+      engine.player.x = 135;
+      engine.player.y = 260;
+      engine.player.vx = 0;
+      engine.player.vy = -260;
+      engine.player.aimDirX = 0;
+      engine.player.aimDirY = -1;
+      engine.player.armored = true;
+      engine.player.chargeTier = 1;
+
+      triggerQuickTap(engine, 135, 260, 1, 1000, 50);
+      expect(behindTarget.hp).toBe(20);
+      expect(offAxisTarget.hp).toBe(20);
+    });
+
+    it('gates momentum_edge bonus to charged shots (tier >= 1) and does not grant Charge on enemy ramming', () => {
+      const engine = new GameEngine();
+      engine.startNewRun('railgun');
+      engine.hazards = [];
+      engine.player.perks.momentum_edge = 1;
+
+      const target: Enemy = {
+        id: 97001,
+        kind: 'slime',
+        x: 135,
+        y: 180,
+        vx: 0,
+        vy: 0,
+        radius: 10,
+        hp: 20,
+        maxHp: 20,
+        hitFlash: 0,
+        slammedTimer: 0,
+        angle: 0,
+        stateTimer: 99,
+        canShoot: false,
+      };
+      engine.enemies = [target];
+
+      // Tier 0 at high speed (320): deals only 1.5 chip damage, no FAST SHOT!
+      engine.player.x = 135;
+      engine.player.y = 300;
+      engine.player.vx = 0;
+      engine.player.vy = -320;
+      engine.player.aimDirX = 0;
+      engine.player.aimDirY = -1;
+      engine.player.armored = true;
+      engine.player.chargeTier = 0;
+      triggerQuickTap(engine, 135, 300, 1, 1000, 50);
+      expect(target.hp).toBe(18.5);
+      expect(engine.floatingTexts.some((ft) => ft.text === 'FAST SHOT!')).toBe(false);
+
+      // Enemy ramming at tier 0 does NOT grant Charge Tier
+      engine.player.x = 135;
+      engine.player.y = 192;
+      engine.player.vx = 0;
+      engine.player.vy = -280;
+      engine.player.armored = true;
+      engine.player.chargeTier = 0;
+      engine.stepSimulation(PHYSICS.FIXED_DT);
+      expect(engine.player.chargeTier).toBe(0);
     });
   });
 });

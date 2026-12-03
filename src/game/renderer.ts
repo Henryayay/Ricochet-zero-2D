@@ -1849,7 +1849,9 @@ export class GameRenderer {
           ? COLORS.charge3
           : pullRatio >= 0.45
             ? COLORS.textGold
-            : COLORS.textCyan;
+            : pullRatio >= 0.25
+              ? COLORS.textCyan
+              : COLORS.playerVulnerable;
 
       // Dotted pullback tether
       for (let d = 5; d < pullDist; d += 3) {

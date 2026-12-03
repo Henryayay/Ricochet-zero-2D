@@ -56,7 +56,7 @@ export const WEAPON_META: Record<
     name: 'Arc Coil',
     short: 'ARC',
     color: COLORS.charge3,
-    desc: 'Forward shock burst that chains lightning to nearby foes.',
+    desc: 'Tight forward shock arc that chains lightning to nearby foes.',
   },
 };
 
@@ -188,6 +188,143 @@ function buildJaggedArc(
   return points;
 }
 
+interface BeamTraceParams {
+  ctx: WeaponFireContext;
+  path: Vec2[];
+  fallbackDir: Vec2;
+  width: number;
+  hitHalfWidth: number;
+  lifeSec: number;
+  color: string;
+  primaryDmg: number;
+  repeatHitDmg: number;
+  kbSpeed: number;
+  shieldPierceRatio: number;
+  hitEnemies: Set<number>;
+  hitHazards: Set<number>;
+  bonusRef?: { remaining: number };
+}
+
+function traceBeamSegments(params: BeamTraceParams): boolean {
+  const {
+    ctx,
+    path,
+    fallbackDir,
+    width,
+    hitHalfWidth,
+    lifeSec,
+    color,
+    primaryDmg,
+    repeatHitDmg,
+    kbSpeed,
+    shieldPierceRatio,
+    hitEnemies,
+    hitHazards,
+    bonusRef,
+  } = params;
+  let hitSomething = false;
+
+  for (let s = 0; s < path.length - 1; s++) {
+    const segStart = path[s];
+    const segEnd = path[s + 1];
+    const segDir = normalizeOr(
+      segEnd.x - segStart.x,
+      segEnd.y - segStart.y,
+      fallbackDir.x,
+      fallbackDir.y,
+    );
+
+    ctx.beams.push({
+      x1: segStart.x,
+      y1: segStart.y,
+      x2: segEnd.x,
+      y2: segEnd.y,
+      width,
+      color,
+      life: lifeSec,
+      maxLife: lifeSec,
+    });
+
+    for (const enemy of [...ctx.enemies]) {
+      if (enemy.hp <= 0) continue;
+      if (
+        segmentCircleIntersect(
+          segStart.x,
+          segStart.y,
+          segEnd.x,
+          segEnd.y,
+          enemy.x,
+          enemy.y,
+          enemy.radius + hitHalfWidth,
+        )
+      ) {
+        hitSomething = true;
+        const deflected =
+          enemy.kind === 'boss' &&
+          isBossFrontShieldHit(enemy, segStart.x, segStart.y) &&
+          shieldPierceRatio <= 0;
+        const baseHitDmg = hitEnemies.has(enemy.id) ? repeatHitDmg : primaryDmg;
+        const oneTimeBonus =
+          !deflected && !hitEnemies.has(enemy.id) && bonusRef && bonusRef.remaining > 0
+            ? bonusRef.remaining
+            : 0;
+        const hitDmg = baseHitDmg + oneTimeBonus;
+        if (oneTimeBonus > 0 && bonusRef) {
+          bonusRef.remaining = 0;
+        }
+        ctx.onDamageEnemy(
+          enemy,
+          hitDmg,
+          segDir.x * kbSpeed,
+          segDir.y * kbSpeed,
+          segStart.x,
+          segStart.y,
+          shieldPierceRatio,
+        );
+        if (!deflected) {
+          hitEnemies.add(enemy.id);
+        }
+        spawnSparks(ctx.particles, enemy.x, enemy.y, segDir.x, segDir.y, color, 6, 60, 170, 1.8);
+      }
+    }
+
+    for (const hazard of [...ctx.hazards]) {
+      if (hazard.triggered || hitHazards.has(hazard.id)) continue;
+      if (
+        segmentCircleIntersect(
+          segStart.x,
+          segStart.y,
+          segEnd.x,
+          segEnd.y,
+          hazard.x,
+          hazard.y,
+          hazard.radius + hitHalfWidth,
+        )
+      ) {
+        hitSomething = true;
+        hitHazards.add(hazard.id);
+        ctx.onHitHazard(hazard, segStart.x, segStart.y);
+      }
+    }
+
+    const isFinalSegment = s === path.length - 2;
+    spawnSparks(
+      ctx.particles,
+      segEnd.x,
+      segEnd.y,
+      -segDir.x,
+      -segDir.y,
+      color,
+      isFinalSegment ? 8 : 5,
+      50,
+      150,
+      2.2,
+    );
+  }
+
+  return hitSomething;
+}
+
 function fireRailgun(
   ctx: WeaponFireContext,
   dx: number,
@@ -195,28 +332,37 @@ function fireRailgun(
   tier: number,
 ): void {
   const { player } = ctx;
-  const beamsRank = getModRank(player, 'rail_beams');
-  const widthPotency = getModPotency(player, 'rail_width');
-  const bounceRank = getModRank(player, 'rail_bounce');
-
   const rail = WEAPON_BALANCE.railgun;
-  const beamOffsets = getSpreadOffsetsDeg(beamsRank, rail.spreadDegPerRank, rail.spreadDegPerRank);
-  const width = rail.baseWidth + tier * rail.widthPerTier + widthPotency * rail.widthPerPotency;
-  const bonus = Math.max(0, ctx.bonusDamage ?? 0);
+  const isCharged = tier >= 1;
+  const beamsRank = isCharged ? getModRank(player, 'rail_beams') : 0;
+  const widthPotency = isCharged ? getModPotency(player, 'rail_width') : 0;
+  const bounceRank = isCharged ? getModRank(player, 'rail_bounce') : 0;
+
+  const beamOffsets = isCharged
+    ? getSpreadOffsetsDeg(beamsRank, rail.spreadDegPerRank, rail.spreadDegPerRank)
+    : [0];
+  const width = isCharged
+    ? rail.baseWidth + tier * rail.widthPerTier + widthPotency * rail.widthPerPotency
+    : rail.tier0Width;
+  const bonus = isCharged ? Math.max(0, ctx.bonusDamage ?? 0) : 0;
+  const bonusRef = { remaining: bonus };
   const shieldPierceRatio =
     tier >= COMBAT.MAX_CHARGE_TIER ? BOSS_BALANCE.railgunMaxChargeShieldPierceRatio : 0;
-  const dmg =
-    rail.baseDamage +
-    tier * rail.damagePerTier +
-    Math.round(widthPotency) +
-    getOrdnanceBonus(player) * rail.procCoeff +
-    bonus;
+  const dmg = isCharged
+    ? rail.baseDamage +
+      tier * rail.damagePerTier +
+      Math.round(widthPotency) +
+      getOrdnanceBonus(player) * rail.procCoeff
+    : rail.tier0Damage + getOrdnanceBonus(player) * rail.procCoeff * 0.5;
   const repeatHitDmg = Math.max(1, Math.floor(dmg * rail.repeatHitDamageRatio));
   const hitstop =
     tier >= 2 ? COMBAT.HITSTOP_HEAVY_SEC : COMBAT.HITSTOP_LIGHT_SEC;
   const color = COLORS.playerBullet;
   const beamHalfWidth = width * 0.5 + rail.hitHalfWidthPad;
-  const kbSpeed = rail.baseKnockback + tier * rail.knockbackPerTier;
+  const kbSpeed = isCharged
+    ? rail.baseKnockback + tier * rail.knockbackPerTier
+    : rail.baseKnockback * rail.tier0KnockbackRatio;
+  const lifeSec = rail.beamLifeBaseSec + tier * rail.beamLifePerTierSec;
 
   let hitSomething = false;
   const hitEnemies = new Set<number>();
@@ -236,96 +382,25 @@ function fireRailgun(
             },
           ];
 
-    for (let s = 0; s < path.length - 1; s++) {
-      const segStart = path[s];
-      const segEnd = path[s + 1];
-      const segDir = normalizeOr(
-        segEnd.x - segStart.x,
-        segEnd.y - segStart.y,
-        beamDir.x,
-        beamDir.y,
-      );
-
-      ctx.beams.push({
-        x1: segStart.x,
-        y1: segStart.y,
-        x2: segEnd.x,
-        y2: segEnd.y,
+    if (
+      traceBeamSegments({
+        ctx,
+        path,
+        fallbackDir: beamDir,
         width,
+        hitHalfWidth: beamHalfWidth,
+        lifeSec,
         color,
-        life: rail.beamLifeBaseSec + tier * rail.beamLifePerTierSec,
-        maxLife: rail.beamLifeBaseSec + tier * rail.beamLifePerTierSec,
-      });
-
-      for (const enemy of [...ctx.enemies]) {
-        if (enemy.hp <= 0) continue;
-        if (
-          segmentCircleIntersect(
-            segStart.x,
-            segStart.y,
-            segEnd.x,
-            segEnd.y,
-            enemy.x,
-            enemy.y,
-            enemy.radius + beamHalfWidth,
-          )
-        ) {
-          hitSomething = true;
-          const hitDmg = hitEnemies.has(enemy.id) ? repeatHitDmg : dmg;
-          ctx.onDamageEnemy(
-            enemy,
-            hitDmg,
-            segDir.x * kbSpeed,
-            segDir.y * kbSpeed,
-            segStart.x,
-            segStart.y,
-            shieldPierceRatio,
-          );
-          if (
-            !(
-              enemy.kind === 'boss' &&
-              isBossFrontShieldHit(enemy, segStart.x, segStart.y) &&
-              shieldPierceRatio <= 0
-            )
-          ) {
-            hitEnemies.add(enemy.id);
-          }
-          spawnSparks(ctx.particles, enemy.x, enemy.y, segDir.x, segDir.y, color, 6, 60, 170, 1.8);
-        }
-      }
-
-      for (const hazard of [...ctx.hazards]) {
-        if (hazard.triggered || hitHazards.has(hazard.id)) continue;
-        if (
-          segmentCircleIntersect(
-            segStart.x,
-            segStart.y,
-            segEnd.x,
-            segEnd.y,
-            hazard.x,
-            hazard.y,
-            hazard.radius + beamHalfWidth,
-          )
-        ) {
-          hitSomething = true;
-          hitHazards.add(hazard.id);
-          ctx.onHitHazard(hazard, segStart.x, segStart.y);
-        }
-      }
-
-      const isFinalSegment = s === path.length - 2;
-      spawnSparks(
-        ctx.particles,
-        segEnd.x,
-        segEnd.y,
-        -segDir.x,
-        -segDir.y,
-        color,
-        isFinalSegment ? 8 : 5,
-        50,
-        150,
-        2.2,
-      );
+        primaryDmg: dmg,
+        repeatHitDmg,
+        kbSpeed,
+        shieldPierceRatio,
+        hitEnemies,
+        hitHazards,
+        bonusRef,
+      })
+    ) {
+      hitSomething = true;
     }
   }
 
@@ -334,7 +409,7 @@ function fireRailgun(
   if (hitSomething) {
     ctx.onHitstop(hitstop);
   }
-  ctx.onShake(dx, dy, 2.4 + tier * 1.3);
+  ctx.onShake(dx, dy, isCharged ? 2.4 + tier * 1.3 : 1.5);
 }
 
 function fireShotgun(
@@ -344,25 +419,33 @@ function fireShotgun(
   tier: number,
 ): void {
   const { player } = ctx;
-  const pelletsRank = getModRank(player, 'shot_pellets');
-  const shotBounceRank = getModRank(player, 'shot_bounce');
-  const caliberPotency = getModPotency(player, 'shot_caliber');
-
   const shot = WEAPON_BALANCE.shotgun;
-  const pelletCount = shot.basePellets + tier * shot.pelletsPerTier + pelletsRank * shot.pelletsPerRank;
+  const isCharged = tier >= 1;
+  const pelletsRank = isCharged ? getModRank(player, 'shot_pellets') : 0;
+  const shotBounceRank = isCharged ? getModRank(player, 'shot_bounce') : 0;
+  const caliberPotency = isCharged ? getModPotency(player, 'shot_caliber') : 0;
+
+  const pelletCount = isCharged
+    ? shot.basePellets + tier * shot.pelletsPerTier + pelletsRank * shot.pelletsPerRank
+    : shot.tier0Pellets;
   const totalSpread = ((shot.baseSpreadDeg - pelletsRank * shot.spreadTightenDegPerRank) * Math.PI) / 180;
   const baseAngle = Math.atan2(dy, dx);
   const ordnanceBonus = getOrdnanceBonus(player);
-  const bonus = Math.max(0, ctx.bonusDamage ?? 0);
-  const dmg =
-    shot.baseDamage +
-    (tier >= shot.tier2MinTier ? shot.tier2BonusDamage : 0) +
-    caliberPotency * shot.caliberBonusPerPellet +
-    ordnanceBonus * shot.procCoeff;
+  const bonus = isCharged ? Math.max(0, ctx.bonusDamage ?? 0) : 0;
+  const dmg = isCharged
+    ? shot.baseDamage +
+      (tier >= shot.tier2MinTier ? shot.tier2BonusDamage : 0) +
+      caliberPotency * shot.caliberBonusPerPellet +
+      ordnanceBonus * shot.procCoeff
+    : shot.tier0Damage + ordnanceBonus * shot.procCoeff * 0.5;
   const centerPelletIdx = Math.floor(pelletCount / 2);
-  const knockback = shot.baseKnockback + tier * shot.knockbackPerTier + caliberPotency * shot.knockbackPerPotency;
+  const knockback = isCharged
+    ? shot.baseKnockback + tier * shot.knockbackPerTier + caliberPotency * shot.knockbackPerPotency
+    : shot.baseKnockback * 0.55;
   const speed = shot.pelletSpeed;
-  const life = shot.baseLifeSec + shotBounceRank * shot.lifePerBounceRankSec;
+  const life = isCharged
+    ? shot.baseLifeSec + shotBounceRank * shot.lifePerBounceRankSec
+    : shot.baseLifeSec * 0.78;
   const piercesLeft = tier >= shot.pierceMinTier ? shot.piercesAtTier2 : 0;
   const color = COLORS.playerBullet;
   const spawnOffset = player.radius + shot.spawnOffsetPad;
@@ -387,13 +470,13 @@ function fireShotgun(
       maxLife: life,
       color,
       knockback,
-      fromCharge: tier >= 1,
+      fromCharge: isCharged,
       bouncesLeft: shotBounceRank,
       bouncesDone: 0,
       piercesLeft,
       hitEnemyIds: [],
-      slamTimerSec: shot.slamTimerSec,
-      pointBlankBonus: shot.pointBlankBonus,
+      slamTimerSec: isCharged ? shot.slamTimerSec : undefined,
+      pointBlankBonus: isCharged ? shot.pointBlankBonus : 0,
       pointBlankWindowSec: shot.pointBlankWindowSec,
     });
   }
@@ -424,11 +507,13 @@ function fireShotgun(
     maxLife: 0.14,
   });
 
-  // Built-in armored backward recoil escape dash
-  const recoilSpeed = shot.recoilSpeedBase + tier * shot.recoilSpeedPerTier;
+  // Tier 0 uses soft unarmored recoil; Tier 1-3 grants armored backward escape dash
+  const recoilSpeed = isCharged
+    ? shot.recoilSpeedBase + tier * shot.recoilSpeedPerTier
+    : shot.tier0RecoilSpeed;
   player.vx = -dx * recoilSpeed;
   player.vy = -dy * recoilSpeed;
-  player.armored = true;
+  player.armored = isCharged;
 
   spawnSparks(
     ctx.particles,
@@ -437,12 +522,12 @@ function fireShotgun(
     dx,
     dy,
     color,
-    12 + tier * 2,
+    isCharged ? 12 + tier * 2 : 7,
     100,
     240,
     totalSpread * 1.15,
   );
-  ctx.onShake(-dx, -dy, 3.0 + tier * 1.2);
+  ctx.onShake(-dx, -dy, isCharged ? 3.0 + tier * 1.2 : 1.6);
 }
 
 function fireSawblade(
@@ -452,27 +537,40 @@ function fireSawblade(
   tier: number,
 ): void {
   const { player } = ctx;
-  const countRank = getModRank(player, 'saw_count');
-  const bounceRank = getModRank(player, 'saw_bounce');
-  const sizePotency = getModPotency(player, 'saw_size');
-
   const saw = WEAPON_BALANCE.sawblade;
-  const bladeOffsets = getSpreadOffsetsDeg(countRank, saw.spreadDegPerRank, saw.spreadDegPerRank);
+  const isCharged = tier >= 1;
+  const countRank = getModRank(player, 'saw_count');
+  const bounceRank = isCharged ? getModRank(player, 'saw_bounce') : 0;
+  const sizePotency = isCharged ? getModPotency(player, 'saw_size') : 0;
+
+  const maxActive = saw.maxActiveBlades + countRank * saw.maxActiveBladesPerCountRank;
+  const bladeOffsets = isCharged
+    ? getSpreadOffsetsDeg(countRank, saw.spreadDegPerRank, saw.spreadDegPerRank)
+    : [0];
   const speed = (saw.baseSpeed + tier * saw.speedPerTier) * (1 + bounceRank * saw.speedBonusPerBounceRank);
-  const bouncesLeft = saw.baseBounces + tier + bounceRank;
-  const bonus = Math.max(0, ctx.bonusDamage ?? 0);
-  const baseDamage =
-    saw.baseDamage +
-    tier * saw.damagePerTier +
-    Math.round(sizePotency) +
-    getOrdnanceBonus(player) * saw.procCoeff;
-  const radius =
-    saw.baseRadius +
-    (tier >= saw.tier2MinTier ? saw.tier2BonusRadius : 0) +
-    Math.min(saw.maxBonusRadius, Math.round(sizePotency * saw.radiusPerPotency));
+  const bouncesLeft = isCharged ? saw.baseBounces + tier + bounceRank : saw.tier0Bounces;
+  const bonus = isCharged ? Math.max(0, ctx.bonusDamage ?? 0) : 0;
+  const baseDamage = isCharged
+    ? saw.baseDamage +
+      tier * saw.damagePerTier +
+      Math.round(sizePotency) +
+      getOrdnanceBonus(player) * saw.procCoeff
+    : saw.tier0Damage + getOrdnanceBonus(player) * saw.procCoeff * 0.5;
+  const radius = isCharged
+    ? saw.baseRadius +
+      (tier >= saw.tier2MinTier ? saw.tier2BonusRadius : 0) +
+      Math.min(saw.maxBonusRadius, Math.round(sizePotency * saw.radiusPerPotency))
+    : saw.baseRadius - 1;
+  const lifeSec = isCharged ? saw.maxLifeSec : saw.tier0MaxLifeSec;
   const color = COLORS.playerBullet;
 
   for (let i = 0; i < bladeOffsets.length; i++) {
+    while (ctx.sawblades.length >= maxActive) {
+      const popped = ctx.sawblades.shift();
+      if (popped) {
+        spawnSparks(ctx.particles, popped.x, popped.y, 0, -1, color, 8, 45, 130, Math.PI * 2);
+      }
+    }
     const offsetRad = bladeOffsets[i];
     const bladeDir = rotateVec(dx, dy, offsetRad);
     const spawnX = clamp(
@@ -497,15 +595,17 @@ function fireSawblade(
       bonusDamage: i === 0 ? bonus : 0,
       bouncesLeft,
       bouncesDone: 0,
-      fromCharge: tier >= 1,
+      fromCharge: isCharged,
       spin: 0,
+      life: lifeSec,
+      maxLife: lifeSec,
       hitCooldowns: new Map<number, number>(),
     });
 
     spawnSparks(ctx.particles, spawnX, spawnY, bladeDir.x, bladeDir.y, color, 6, 50, 140, 1.4);
   }
 
-  ctx.onShake(dx, dy, 1.8 + tier * 0.6);
+  ctx.onShake(dx, dy, isCharged ? 1.8 + tier * 0.6 : 1.1);
 }
 
 function pickForwardArcTarget(
@@ -538,7 +638,9 @@ function pickForwardArcTarget(
     const arcCfg = WEAPON_BALANCE.arccoil;
     const forwardDot = dist < 1e-3 ? 1 : (ox * dx + oy * dy) / dist;
     const pointBlank = dist <= player.radius + enemy.radius + arcCfg.pointBlankExtraDist;
-    if (!pointBlank && forwardDot < arcCfg.forwardDotThreshold) continue;
+    if (pointBlank ? forwardDot < arcCfg.pointBlankMinDot : forwardDot < arcCfg.forwardDotThreshold) {
+      continue;
+    }
 
     // Prefer targets well-aligned along the nose chevron (skill-based aiming)
     const alignScore = dist * (1 + arcCfg.alignPenaltyWeight - arcCfg.alignPenaltyWeight * Math.max(0, forwardDot));
@@ -563,7 +665,9 @@ function pickForwardArcTarget(
     const arcCfg = WEAPON_BALANCE.arccoil;
     const forwardDot = dist < 1e-3 ? 1 : (ox * dx + oy * dy) / dist;
     const pointBlank = dist <= player.radius + hazard.radius + arcCfg.pointBlankExtraDist;
-    if (!pointBlank && forwardDot < arcCfg.forwardDotThreshold) continue;
+    if (pointBlank ? forwardDot < arcCfg.pointBlankMinDot : forwardDot < arcCfg.forwardDotThreshold) {
+      continue;
+    }
 
     const alignScore = dist * (1 + arcCfg.alignPenaltyWeight - arcCfg.alignPenaltyWeight * Math.max(0, forwardDot));
     if (alignScore < bestHazardScore) {
@@ -583,18 +687,22 @@ function fireArcCoil(
   tier: number,
 ): void {
   const { player } = ctx;
-  const jumpsRank = getModRank(player, 'arc_jumps');
-  const forkRank = getModRank(player, 'arc_fork');
-  const overloadPotency = getModPotency(player, 'arc_overload');
-
   const arcCfg = WEAPON_BALANCE.arccoil;
-  const range = arcCfg.baseRange + tier * arcCfg.rangePerTier + Math.round(overloadPotency * arcCfg.rangePerPotency);
+  const isCharged = tier >= 1;
+  const jumpsRank = isCharged ? getModRank(player, 'arc_jumps') : 0;
+  const forkRank = isCharged ? getModRank(player, 'arc_fork') : 0;
+  const overloadPotency = isCharged ? getModPotency(player, 'arc_overload') : 0;
+
+  const range = isCharged
+    ? arcCfg.baseRange + tier * arcCfg.rangePerTier + Math.round(overloadPotency * arcCfg.rangePerPotency)
+    : Math.round(arcCfg.baseRange * arcCfg.tier0RangeRatio);
   const chainRange = arcCfg.baseChainRange + jumpsRank * arcCfg.chainRangePerRank;
-  const maxJumps = arcCfg.baseMaxJumps + tier + jumpsRank;
-  const bonus = Math.max(0, ctx.bonusDamage ?? 0);
+  const maxJumps = isCharged ? arcCfg.baseMaxJumps + tier + jumpsRank : arcCfg.tier0MaxJumps;
+  const bonus = isCharged ? Math.max(0, ctx.bonusDamage ?? 0) : 0;
   const ordnanceBonus = getOrdnanceBonus(player);
-  const primaryDmg =
-    arcCfg.basePrimaryDamage + tier * arcCfg.damagePerTier + Math.round(overloadPotency) + ordnanceBonus + bonus;
+  const primaryBaseDmg = isCharged
+    ? arcCfg.basePrimaryDamage + tier * arcCfg.damagePerTier + Math.round(overloadPotency) + ordnanceBonus
+    : arcCfg.tier0PrimaryDamage + ordnanceBonus * arcCfg.procCoeff * 0.5;
   const chainDmg =
     arcCfg.baseChainDamage +
     tier * arcCfg.damagePerTier +
@@ -609,6 +717,7 @@ function fireArcCoil(
   let anyEnemyHit = false;
 
   for (let f = 0; f < forkCount; f++) {
+    const forkPrimaryDmg = primaryBaseDmg + (f === 0 ? bonus : 0);
     let target = pickForwardArcTarget(
       ctx,
       dx,
@@ -672,7 +781,7 @@ function fireArcCoil(
 
     if (bestEnemy && bestEnemy.hp > 0 && jumpsUsed < maxJumps) {
       const isPrimary = jumpsUsed === 0;
-      const baseDmg = isPrimary ? primaryDmg : chainDmg;
+      const baseDmg = isPrimary ? forkPrimaryDmg : chainDmg;
       const dmg = everHitEnemies.has(bestEnemy.id)
         ? Math.max(1, Math.floor(baseDmg * arcCfg.multiForkHitDamageRatio))
         : baseDmg;
@@ -740,8 +849,8 @@ function fireArcCoil(
       );
     }
 
-    // Chain lightning to nearby enemies
-    while (jumpsUsed < maxJumps) {
+    // Chain lightning to nearby enemies only after a forward primary strike hits
+    while (jumpsUsed > 0 && jumpsUsed < maxJumps) {
       let nextEnemy: Enemy | null = null;
       let nextDist = Infinity;
 

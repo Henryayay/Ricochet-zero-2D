@@ -165,6 +165,9 @@ export class GameEngine {
   private paused = false;
   private postSlowMoLaunchTimer = 0;
   private timeSinceWallBounce = 99;
+  private weaponFireCooldownTimer = 0;
+  private apexSnapUsedThisFlight = false;
+  private enteredSlowMoByHoldThisPress = false;
 
   private settings: GameSettings = {
     bgmVolume: 1.0,
@@ -655,6 +658,8 @@ export class GameEngine {
     this.pendingWeaponTransfers = 0;
     this.postSlowMoLaunchTimer = 0;
     this.timeSinceWallBounce = 99;
+    this.weaponFireCooldownTimer = 0;
+    this.apexSnapUsedThisFlight = false;
     this.clearPointerState(false);
     this.loadRoom(1);
     this.setPhase('playing');
@@ -958,6 +963,7 @@ export class GameEngine {
     this.pointerHoldMs = 0;
     this.isSlingshotDragging = false;
     this.focusDeniedThisPress = false;
+    this.enteredSlowMoByHoldThisPress = false;
     this.wasArmoredOnPointerDown = this.player.armored;
     if (this.tutorialActive && this.tutorialBriefVisible) {
       this.tutorialBriefVisible = false;
@@ -991,41 +997,45 @@ export class GameEngine {
     const pullDist = len(pullX, pullY);
 
     if (this.phase === 'playing' && !this.paused) {
-      if (this.isSlingshotDragging) {
-        if (pullDist >= CONTROLS.DRAG_THRESHOLD_PX) {
-          const dir = normalize(pullX, pullY);
-          const maxPull = Math.max(
-            CONTROLS.MIN_PULL_SENSITIVITY_PX,
-            this.settings.pullSensitivityPx,
-          );
-          const ratio = clamp(pullDist / maxPull, PHYSICS.MIN_PULL_RATIO, 1.0);
-          const speed =
-            PHYSICS.MIN_LAUNCH_SPEED +
-            (this.getMaxLaunchSpeed() - PHYSICS.MIN_LAUNCH_SPEED) * ratio;
-
-          this.player.vx = dir.x * speed;
-          this.player.vy = dir.y * speed;
-          this.player.aimDirX = dir.x;
-          this.player.aimDirY = dir.y;
-          this.player.armored = speed >= PHYSICS.ARMORED_SPEED_THRESHOLD;
-          if (this.slowMoActive) {
-            this.postSlowMoLaunchTimer = CONTROLS.POST_SLOWMO_LAUNCH_WINDOW_SEC;
-          }
-          if (
-            this.tutorialActive &&
-            this.tutorialStageIndex === 2 &&
-            (this.tutorialWaveActive || this.projectiles.some((pr) => !pr.fromPlayer))
-          ) {
-            this.tutorialMovedDuringWave = true;
-          }
-          this.spawnSparks(this.player.x, this.player.y, -dir.x, -dir.y, COLORS.playerCore, 6, 40, 110);
-        }
-      } else if (
+      if (
+        !this.enteredSlowMoByHoldThisPress &&
         elapsedMs < CONTROLS.TAP_MAX_DURATION_MS &&
         pullDist < CONTROLS.DRAG_THRESHOLD_PX &&
         (this.player.armored || this.wasArmoredOnPointerDown)
       ) {
         this.executeBrakeAndFire();
+      } else if (this.isSlingshotDragging && pullDist >= CONTROLS.DRAG_THRESHOLD_PX) {
+        const dir = normalize(pullX, pullY);
+        const maxPull = Math.max(
+          CONTROLS.MIN_PULL_SENSITIVITY_PX,
+          this.settings.pullSensitivityPx,
+        );
+        const ratio = clamp(pullDist / maxPull, PHYSICS.MIN_PULL_RATIO, 1.0);
+        const armRatio = 0.25;
+        const speed =
+          ratio < armRatio
+            ? PHYSICS.MIN_LAUNCH_SPEED +
+              (PHYSICS.ARMORED_SPEED_THRESHOLD - 10 - PHYSICS.MIN_LAUNCH_SPEED) *
+                (ratio / armRatio)
+            : 220 + (this.getMaxLaunchSpeed() - 220) * ratio;
+
+        this.player.vx = dir.x * speed;
+        this.player.vy = dir.y * speed;
+        this.player.aimDirX = dir.x;
+        this.player.aimDirY = dir.y;
+        this.player.armored = speed >= PHYSICS.ARMORED_SPEED_THRESHOLD;
+        this.apexSnapUsedThisFlight = false;
+        if (this.slowMoActive) {
+          this.postSlowMoLaunchTimer = CONTROLS.POST_SLOWMO_LAUNCH_WINDOW_SEC;
+        }
+        if (
+          this.tutorialActive &&
+          this.tutorialStageIndex === 2 &&
+          (this.tutorialWaveActive || this.projectiles.some((pr) => !pr.fromPlayer))
+        ) {
+          this.tutorialMovedDuringWave = true;
+        }
+        this.spawnSparks(this.player.x, this.player.y, -dir.x, -dir.y, COLORS.playerCore, 6, 40, 110);
       }
     }
 
@@ -1053,6 +1063,7 @@ export class GameEngine {
     this.wasArmoredOnPointerDown = false;
     this.slowMoActive = false;
     this.focusDeniedThisPress = false;
+    this.enteredSlowMoByHoldThisPress = false;
     this.focusRegenLockoutSec = CONTROLS.FOCUS_REGEN_DELAY_SEC;
   }
 
@@ -1092,20 +1103,44 @@ export class GameEngine {
     this.player.vy = 0;
     this.player.armored = false;
 
+    if (this.weaponFireCooldownTimer > 0) {
+      this.player.chargeTier = 0;
+      this.audio.playBounce(0, false);
+      this.addFloatingText(
+        this.player.x,
+        Math.max(ARENA.top + 14, this.player.y - 18),
+        'CYCLING',
+        COLORS.textDim,
+        0.85,
+      );
+      return;
+    }
+
+    this.weaponFireCooldownTimer = CONTROLS.WEAPON_FIRE_COOLDOWN_SEC;
+
+    const isCharged = this.player.chargeTier >= 1;
     const momentumBonus =
-      this.player.perks.momentum_edge > 0 && preBrakeSpeed >= COMBAT.MOMENTUM_EDGE_MIN_SPEED
+      isCharged &&
+      this.player.perks.momentum_edge > 0 &&
+      preBrakeSpeed >= COMBAT.MOMENTUM_EDGE_MIN_SPEED
         ? Math.max(1, Math.round(this.getPerkPower('momentum_edge')))
         : 0;
     const bankBonus =
+      isCharged &&
       this.player.perks.ricochet_crit > 0 &&
       this.player.chargeTier >= PERK_TUNING.ricochetCritMinChargeTier
         ? Math.max(1, Math.round(this.getPerkPower('ricochet_crit')))
         : 0;
     const snapBonus =
+      isCharged &&
+      !this.apexSnapUsedThisFlight &&
       this.player.perks.perfect_brake > 0 &&
       this.timeSinceWallBounce <= COMBAT.PERFECT_BRAKE_WINDOW_SEC
         ? Math.max(1, Math.round(this.getPerkPower('perfect_brake')))
         : 0;
+    if (snapBonus > 0) {
+      this.apexSnapUsedThisFlight = true;
+    }
     const bonusDamage = momentumBonus + bankBonus + snapBonus;
 
     if (momentumBonus > 0) {
@@ -1126,7 +1161,7 @@ export class GameEngine {
       );
     }
 
-    // Optional perk: Bullet-Clear Shockwave on Charged Brake Tap
+    // Reworked perk (Kinetic Repulsor): blasts nearby foes away into walls without erasing bullets
     if (this.player.perks.brake_shockwave > 0 && this.player.chargeTier >= 1) {
       const shockPower = this.getPerkPower('brake_shockwave');
       const shockRadius =
@@ -1142,20 +1177,9 @@ export class GameEngine {
         maxLife: 0.22,
       });
 
-      let cleared = 0;
-      this.projectiles = this.projectiles.filter((p) => {
-        if (!p.fromPlayer && len(p.x - this.player.x, p.y - this.player.y) <= shockRadius) {
-          cleared++;
-          this.spawnSparks(p.x, p.y, 0, -1, COLORS.playerArmored, 3, 25, 70);
-          return false;
-        }
-        return true;
-      });
-      if (cleared > 0) {
-        this.addFloatingText(this.player.x, this.player.y - 16, `CLEAR x${cleared}`, COLORS.playerArmored, 0.85);
-      }
-
+      let pushed = 0;
       for (const e of this.enemies) {
+        if (e.hp <= 0) continue;
         const dx = e.x - this.player.x;
         const dy = e.y - this.player.y;
         const d = len(dx, dy);
@@ -1163,7 +1187,13 @@ export class GameEngine {
           const n = normalize(dx, dy);
           e.vx += n.x * COMBAT.BRAKE_SHOCKWAVE_PUSH_SPEED;
           e.vy += n.y * COMBAT.BRAKE_SHOCKWAVE_PUSH_SPEED;
+          e.slammedTimer = Math.max(e.slammedTimer, COMBAT.RAM_SLAM_TIMER_SEC);
+          pushed++;
+          this.spawnSparks(e.x, e.y, n.x, n.y, COLORS.playerArmored, 4, 40, 100);
         }
+      }
+      if (pushed > 0) {
+        this.addFloatingText(this.player.x, this.player.y - 16, `REPULSE x${pushed}`, COLORS.playerArmored, 0.85);
       }
     }
 
@@ -1243,7 +1273,9 @@ export class GameEngine {
     if (this.activePointerId !== null && !this.isSlingshotDragging && !this.slowMoActive) {
       this.pointerHoldMs += rawDt * 1000;
       if (this.pointerHoldMs >= CONTROLS.HOLD_SLOWMO_DELAY_MS) {
-        this.tryEnterSlowMoFocus();
+        if (this.tryEnterSlowMoFocus()) {
+          this.enteredSlowMoByHoldThisPress = true;
+        }
       }
     }
 
@@ -1311,6 +1343,9 @@ export class GameEngine {
     this.tutorialResetDuringStep = false;
     this.roomTimer += dt;
     this.timeSinceWallBounce += dt;
+    if (this.weaponFireCooldownTimer > 0) {
+      this.weaponFireCooldownTimer = Math.max(0, this.weaponFireCooldownTimer - dt);
+    }
     if (this.postSlowMoLaunchTimer > 0) {
       this.postSlowMoLaunchTimer = Math.max(0, this.postSlowMoLaunchTimer - dt);
     }
@@ -1476,9 +1511,14 @@ export class GameEngine {
       }
     }
 
+    const preVx = p.vx;
+    const preVy = p.vy;
     const wallRes = stepCircleArena(p, dt, this.getWallRestitution());
     if (wallRes.hitWall) {
-      this.timeSinceWallBounce = 0;
+      const impactNormalSpeed = Math.abs(
+        preVx * wallRes.normalX + preVy * wallRes.normalY,
+      );
+      const validBankImpact = impactNormalSpeed >= PHYSICS.MIN_BANK_NORMAL_SPEED;
       const postSpeed = len(p.vx, p.vy);
       if (postSpeed >= PHYSICS.STOP_SPEED_THRESHOLD) {
         p.aimDirX = p.vx / postSpeed;
@@ -1489,14 +1529,17 @@ export class GameEngine {
         !this.tutorialActive &&
         !oh.disabled &&
         this.roomTimer >= oh.overheatStartSec;
-      if (!overheated) {
+      if (!overheated && validBankImpact) {
         this.refundFocusEnergy(CONTROLS.FOCUS_REFUND_BOUNCE_SEC);
       }
       if (overheated) {
         this.audio.playBounce(p.chargeTier, true);
         this.spawnSparks(p.x, p.y, wallRes.normalX, wallRes.normalY, COLORS.wallOverheat, 8, 60, 140);
         this.damagePlayer(OVERHEAT.WALL_DAMAGE, wallRes.normalX, wallRes.normalY);
-      } else if (p.armored) {
+      } else if (p.armored && validBankImpact) {
+        if (!this.apexSnapUsedThisFlight) {
+          this.timeSinceWallBounce = 0;
+        }
         const prevTier = p.chargeTier;
         const chargeStep =
           p.perks.quick_charge > 0 && p.chargeTier === PERK_TUNING.quickChargeWallJumpFromTier
@@ -1521,6 +1564,13 @@ export class GameEngine {
     for (let i = this.sawblades.length - 1; i >= 0; i--) {
       const s = this.sawblades[i];
       s.spin += dt * 22;
+      if (s.life !== undefined) {
+        s.life -= dt;
+        if (s.life <= 0) {
+          this.sawblades.splice(i, 1);
+          continue;
+        }
+      }
 
       for (const [id, cd] of s.hitCooldowns.entries()) {
         if (cd - dt <= 0) {

@@ -627,7 +627,8 @@ describe('Engine Balance Guardrails (Fixes #1-#4)', () => {
     shotEngine.player.aimDirX = 0;
     shotEngine.player.aimDirY = -1;
     shotEngine.player.armored = true;
-    shotEngine.player.chargeTier = 0;
+      // Test 1-hit at T1: shotgun requires chargeTier >= 1 to fire
+    shotEngine.player.chargeTier = 1;
     shotEngine.handlePointerDown(135, 260, 1, 1000);
     shotEngine.handlePointerUp(135, 260, 1, 1040);
     expect(shotEngine.projectiles.length).toBeGreaterThan(0);
@@ -638,7 +639,7 @@ describe('Engine Balance Guardrails (Fixes #1-#4)', () => {
       5,
     );
 
-    // Arc Coil primary uses 1.0x ordnance_caliber; chain jump uses 0.6x procCoeff
+    // Arc Coil primary uses 1.0x ordnance_caliber; chain jump uses 0.6x procCoeff (at tier 1)
     const arcEngine = new GameEngine();
     arcEngine.startNewRun('arccoil');
     arcEngine.hazards = [];
@@ -668,14 +669,42 @@ describe('Engine Balance Guardrails (Fixes #1-#4)', () => {
     arcEngine.player.aimDirX = 0;
     arcEngine.player.aimDirY = -1;
     arcEngine.player.armored = true;
-    arcEngine.player.chargeTier = 0;
+    arcEngine.player.chargeTier = 1;
     arcEngine.handlePointerDown(135, 260, 1, 1000);
     arcEngine.handlePointerUp(135, 260, 1, 1040);
-    expect(20 - arcT1.hp).toBeCloseTo(WEAPON_BALANCE.arccoil.basePrimaryDamage + 1.0, 5);
-    expect(20 - arcT2.hp).toBeCloseTo(
-      WEAPON_BALANCE.arccoil.baseChainDamage + 1.0 * WEAPON_BALANCE.arccoil.procCoeff,
+    expect(20 - arcT1.hp).toBeCloseTo(
+      WEAPON_BALANCE.arccoil.basePrimaryDamage + WEAPON_BALANCE.arccoil.damagePerTier + 1.0,
       5,
     );
+    expect(20 - arcT2.hp).toBeCloseTo(
+      WEAPON_BALANCE.arccoil.baseChainDamage +
+        WEAPON_BALANCE.arccoil.damagePerTier +
+        1.0 * WEAPON_BALANCE.arccoil.procCoeff,
+      5,
+    );
+
+    // arc_fork applies ctx.bonusDamage ONLY once (fork 0), never doubling on fork 1
+    const forkBonusEngine = new GameEngine();
+    forkBonusEngine.startNewRun('arccoil');
+    forkBonusEngine.hazards = [];
+    forkBonusEngine.player.weaponMods.arc_fork = 1;
+    forkBonusEngine.player.perks.momentum_edge = 1;
+    const forkA: Enemy = { ...arcT1, id: 92201, x: 125, y: 205, hp: 20, maxHp: 20 };
+    const forkB: Enemy = { ...arcT1, id: 92202, x: 145, y: 298, hp: 20, maxHp: 20 };
+    forkBonusEngine.enemies = [forkA, forkB];
+    forkBonusEngine.player.x = 135;
+    forkBonusEngine.player.y = 330;
+    forkBonusEngine.player.vx = 0;
+    forkBonusEngine.player.vy = -310; // triggers momentum_edge (+1)
+    forkBonusEngine.player.aimDirX = 0;
+    forkBonusEngine.player.aimDirY = -1;
+    forkBonusEngine.player.armored = true;
+    forkBonusEngine.player.chargeTier = 1;
+    forkBonusEngine.handlePointerDown(135, 330, 1, 1000);
+    forkBonusEngine.handlePointerUp(135, 330, 1, 1040);
+    const baseT1Primary = WEAPON_BALANCE.arccoil.basePrimaryDamage + WEAPON_BALANCE.arccoil.damagePerTier;
+    const totalDmgAcrossBoth = (20 - forkA.hp) + (20 - forkB.hp);
+    expect(totalDmgAcrossBoth).toBeCloseTo(baseT1Primary * 2 + 1, 5);
   });
 
   it('3. Overheat is disabled in Boss rooms (no warning at 20s or wall damage at 23s+) and keeps initialRoomEnemyCount fixed', () => {
@@ -763,6 +792,12 @@ describe('Engine Balance Guardrails (Fixes #1-#4)', () => {
     expect(railEngine.floatingTexts.some((ft) => ft.text === 'DEFLECT!')).toBe(true);
 
     railEngine.floatingTexts = [];
+    // Advance past anti-macro fire cycle cooldown (0.24s)
+    for (let i = 0; i < 32; i++) {
+      railEngine.stepSimulation(PHYSICS.FIXED_DT);
+    }
+    railEngine.player.x = 135;
+    railEngine.player.y = 260;
     railEngine.player.vx = 0;
     railEngine.player.vy = -300;
     railEngine.player.armored = true;
@@ -793,6 +828,11 @@ describe('Engine Balance Guardrails (Fixes #1-#4)', () => {
     expect(bossA.hp).toBe(40);
 
     arcEngine.floatingTexts = [];
+    for (let i = 0; i < 32; i++) {
+      arcEngine.stepSimulation(PHYSICS.FIXED_DT);
+    }
+    arcEngine.player.x = 135;
+    arcEngine.player.y = 260;
     arcEngine.player.vx = 0;
     arcEngine.player.vy = -300;
     arcEngine.player.armored = true;

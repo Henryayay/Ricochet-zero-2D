@@ -182,6 +182,8 @@ export interface Sawblade {
   bouncesDone?: number;
   fromCharge?: boolean;
   spin: number;
+  life?: number;
+  maxLife?: number;
   hitCooldowns: Map<number, number>;
 }
 
